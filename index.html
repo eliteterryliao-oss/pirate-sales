@@ -2361,10 +2361,12 @@
         const metrics = {};
         METRIC_KEYS.forEach(k => metrics[k] = dayLogs.reduce((s, l) => s + (Number(l.members?.[m.id]?.[k]) || 0), 0));
         const callVals = dayLogs.map(l => l.members?.[m.id]?.callMinutes).filter(v => v !== null && v !== undefined && v !== '');
-        const callMinutes = callVals.length ? callVals.reduce((s, v) => s + (Number(v) || 0), 0) : null;
+        const leave = dayLogs.some(l => l.members?.[m.id]?.leave);
+        // 沒填實際通時、但有 DEMO／邀約加計 → 實際通時視為 0，加計照算
+        const callMinutes = callVals.length ? callVals.reduce((s, v) => s + (Number(v) || 0), 0)
+          : (!leave && callBonusOf(metrics) > 0 ? 0 : null);
         const pens = dayPens.filter(p => p.member === m.id);
         const weatherBonus = (eff.demoBonus || 0) * metrics.demo;
-        const leave = dayLogs.some(l => l.members?.[m.id]?.leave);
         const rec = memberRecord(m.gkey || gkeyOf(team.id, m.id));
         const newbie = !!(rec && rec.callPenaltyFrom && date < rec.callPenaltyFrom);
         const callEffective = callMinutes === null ? null : callMinutes + callBonusOf(metrics);
@@ -2971,7 +2973,7 @@
 
       Object.entries(data).forEach(([mid, v]) => {
         const el = document.getElementById('sm_sub_' + mid);
-        const eff = v.callMinutes === null ? null : v.callMinutes + callBonusOf(v);
+        const eff = v.callMinutes === null ? (!v.leave && callBonusOf(v) > 0 ? callBonusOf(v) : null) : v.callMinutes + callBonusOf(v);
         const cp = callTimePoints(eff);
         if (el) el.textContent = `${calculateMemberPoints(v)} 點${eff !== null ? `｜總通時 ${eff} 分 ${cp ? fmtSigned(cp) : '±0'}` : ''}`;
       });
@@ -4153,14 +4155,15 @@ function doPost(e) {
             bonus: rec.reduce((s, r) => s + r.callBonus, 0),
             effective: rec.reduce((s, r) => s + r.callEffective, 0),
             pts: rec.reduce((s, r) => s + r.callPts, 0),
-            recorded: rec.length };
-        });
+            recorded: rec.length,
+            workdays: m.perDay.filter(r => r && !r.leave).length };
+        }).map(m => ({ ...m, target: m.workdays * CALL_QUOTA, owe: m.workdays * CALL_QUOTA - m.effective }));
         const sum = k => members.reduce((s, m) => s + m[k], 0);
         const perDayTeam = dates.map((_, di) => {
           const rs = members.map(m => m.perDay[di]).filter(r => r && r.callMinutes !== null && !r.leave);
           return rs.length ? rs.reduce((s, r) => s + r.callEffective, 0) : null;
         });
-        return { team, days, members, perDayTeam, actual: sum('actual'), bonus: sum('bonus'), effective: sum('effective'), pts: sum('pts'), recorded: sum('recorded') };
+        return { team, days, members, perDayTeam, actual: sum('actual'), bonus: sum('bonus'), effective: sum('effective'), pts: sum('pts'), recorded: sum('recorded'), workdays: sum('workdays'), target: sum('target'), owe: sum('target') - sum('effective') };
       });
     }
 
@@ -4221,7 +4224,7 @@ function doPost(e) {
       document.getElementById('callLogTitle').textContent = `${md(wk.start)}（二）～ ${md(wk.end)}（六）每週通時`;
       head.innerHTML = `<tr><th class="py-3 px-3">戰隊</th><th class="py-3 px-3">隊員</th>
         ${wk.dates.map(dd => `<th class="py-3 px-3 text-right ${isHoliday(dd) ? 'text-pink-200' : ''}">${md(dd)}（${WEEKDAY_ZH[new Date(dd + 'T12:00:00').getDay()]}）${isHoliday(dd) ? '🏖️' : ''}</th>`).join('')}
-        <th class="py-3 px-3 text-right border-l border-slate-700">週實際通時</th><th class="py-3 px-3 text-right">週通時加計</th><th class="py-3 px-3 text-right">週總通時</th><th class="py-3 px-3 text-right">週通時得分</th></tr>`;
+        <th class="py-3 px-3 text-right border-l border-slate-700">週實際通時</th><th class="py-3 px-3 text-right">週通時加計</th><th class="py-3 px-3 text-right">週總通時</th><th class="py-3 px-3 text-right border-l border-slate-700" title="上班日 × ${CALL_QUOTA} 分（請假日不計）">當週通時目標</th><th class="py-3 px-3 text-right" title="當週通時目標 − 週總通時">當週欠通時數</th><th class="py-3 px-3 text-right">週通時得分</th></tr>`;
       body.innerHTML = data.map(g => g.members.map((m, i) => `<tr class="hover:bg-slate-800/40">
           ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800">${dot(g.team)}${escapeHtml(g.team.name)}</td>` : ''}
           <td class="py-2 px-3 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}">${escapeHtml(m.member.name)}</td>
@@ -4233,6 +4236,8 @@ function doPost(e) {
           <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(m.actual)}</td>
           <td class="py-2 px-3 text-right font-mono">${fmtMin(m.bonus)}</td>
           <td class="py-2 px-3 text-right font-mono font-bold text-violet-200">${fmtMin(m.effective)}</td>
+          <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(m.target)}<div class="text-[9px] text-slate-500 font-sans">${m.workdays} 天 × ${CALL_QUOTA}</div></td>
+          ${oweCell(m.owe, true)}
           <td class="py-2 px-3 text-right font-mono font-bold ${ptsCls(m.pts)}">${fmtSigned(m.pts)}</td>
         </tr>`).join('') + `<tr class="bg-violet-950/40 border-b-2 border-slate-700/70 font-bold">
           <td class="py-2 px-3 text-violet-200">隊伍小計<div class="text-[10px] font-normal text-slate-400">✓ 小組達標免扣</div></td>
@@ -4240,6 +4245,8 @@ function doPost(e) {
           <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(g.actual)}</td>
           <td class="py-2 px-3 text-right font-mono">${fmtMin(g.bonus)}</td>
           <td class="py-2 px-3 text-right font-mono text-violet-100">${fmtMin(g.effective)}</td>
+          <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(g.target)}</td>
+          ${oweCell(g.owe)}
           <td class="py-2 px-3 text-right font-mono ${ptsCls(g.pts)}">${fmtSigned(g.pts)}</td>
         </tr>`).join('');
       const tot = k => data.reduce((s, g) => s + g[k], 0);
@@ -4250,22 +4257,31 @@ function doPost(e) {
         <td class="py-3 px-3 text-right font-mono border-l border-slate-700">${fmtMin(tot('actual'))}</td>
         <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('bonus'))}</td>
         <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('effective'))}<div class="text-[10px] font-normal text-violet-200">${fmtHM(tot('effective'))}</div></td>
+        <td class="py-3 px-3 text-right font-mono border-l border-slate-700">${fmtMin(tot('target'))}</td>
+        ${oweCell(tot('target') - tot('effective'))}
         <td class="py-3 px-3 text-right font-mono">${fmtSigned(tot('pts'))}</td></tr>`;
+    }
+
+    // 當週欠通時：>0 紅色（還欠）；≤0 綠色（已達標，負數＝超出）
+    function oweCell(v, bold) {
+      const cls = v > 0 ? 'text-rose-300' : 'text-emerald-300';
+      return `<td class="py-2 px-3 text-right font-mono ${bold ? 'font-bold' : ''} ${cls}">${fmtMin(v)}<div class="text-[9px] font-sans font-normal">${v > 0 ? '還欠' : v < 0 ? '✓ 超出 ' + fmtMin(-v) : '✓ 剛好達標'}</div></td>`;
     }
 
     function exportCallLogCsv() {
       const inp = document.getElementById('callLogDate');
       const dates = callLogMode === 'week' ? callWeekRange(inp.value || localDateStr()).dates : [inp.value || localDateStr()];
       const data = collectCallData(dates);
-      const header = ['戰隊', '隊員', ...dates.map(dd => `${dd} 總通時`), '實際通時合計', '通時加計合計', '總通時合計', '通時得分合計', '已登記天數'];
+      const header = ['戰隊', '隊員', ...dates.map(dd => `${dd} 總通時`), '實際通時合計', '通時加計合計', '總通時合計', ...(callLogMode === 'week' ? ['上班日數', '當週通時目標', '當週欠通時數'] : []), '通時得分合計', '已登記天數'];
+      const wkCols = o => callLogMode === 'week' ? [o.workdays, o.target, o.owe] : [];
       const lines = [header];
       data.forEach(g => {
         g.members.forEach(m => lines.push([g.team.name, m.member.name,
-          ...m.perDay.map(r => r && r.callMinutes !== null ? r.callEffective : ''), m.actual, m.bonus, m.effective, m.pts, m.recorded]));
-        lines.push([g.team.name, '隊伍小計', ...g.perDayTeam.map(v => v === null ? '' : v), g.actual, g.bonus, g.effective, g.pts, '']);
+          ...m.perDay.map(r => r && r.callMinutes !== null ? r.callEffective : ''), m.actual, m.bonus, m.effective, ...wkCols(m), m.pts, m.recorded]));
+        lines.push([g.team.name, '隊伍小計', ...g.perDayTeam.map(v => v === null ? '' : v), g.actual, g.bonus, g.effective, ...wkCols(g), g.pts, '']);
       });
       const tot = k => data.reduce((s, g) => s + g[k], 0);
-      lines.push(['全體合計', '', ...dates.map((_, di) => data.reduce((s, g) => s + (g.perDayTeam[di] || 0), 0)), tot('actual'), tot('bonus'), tot('effective'), tot('pts'), '']);
+      lines.push(['全體合計', '', ...dates.map((_, di) => data.reduce((s, g) => s + (g.perDayTeam[di] || 0), 0)), tot('actual'), tot('bonus'), tot('effective'), ...wkCols({ workdays: tot('workdays'), target: tot('target'), owe: tot('target') - tot('effective') }), tot('pts'), '']);
       const csv = '﻿' + lines.map(row => row.map(v => { const s = String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\r\n');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
