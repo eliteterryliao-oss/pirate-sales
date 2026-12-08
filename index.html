@@ -2357,6 +2357,7 @@
       const dayPens = penaltyLogs.filter(p => p.date === date && p.teamId === team.id);
       const wx = effectiveWeather(team, date);
       const eff = wx.eff || {};
+      const callRest = isCallRestDay(date);
       const members = membersOnDate(team, date, dayLogs).map(m => {
         const metrics = {};
         METRIC_KEYS.forEach(k => metrics[k] = dayLogs.reduce((s, l) => s + (Number(l.members?.[m.id]?.[k]) || 0), 0));
@@ -2379,19 +2380,20 @@
           callBonus: callBonusOf(metrics),
           callEffective,
           callPtsRaw: leave ? 0 : callTimePoints(callEffective),
-          callPts: 0, callNote: leave ? '請假' : '',
+          callPts: 0, callNote: leave ? '請假' : callRest ? '週日週一不計' : '',
           penalty: pens.reduce((s, p) => s + (Number(p.points) || 0), 0) * (eff.lateMult || 1),
           lateMinutes: pens.reduce((s, p) => s + (Number(p.minutes) || 0), 0)
         };
       });
       // 小組通時責任：未請假的隊員各 170 分（新人免扣期間不列入責任額，但他的通時仍算進小組總數）
       const dutyMembers = members.filter(r => !r.leave && !r.newbie);
-      const callTarget = dutyMembers.length * CALL_QUOTA;
+      const callTarget = callRest ? 0 : dutyMembers.length * CALL_QUOTA;
       const callTeamTotal = members.filter(r => !r.leave).reduce((s, r) => s + (r.callEffective || 0), 0);
       const callAnyRecorded = members.some(r => !r.leave && r.callMinutes !== null);
       const callMet = callAnyRecorded && callTeamTotal >= callTarget;
       members.forEach(r => {
         if (r.leave) return;
+        if (callRest) { r.callPts = 0; return; } // 週日、週一：通時不加分也不扣分
         let p = r.callPtsRaw;
         if (p < 0 && r.newbie) { p = 0; r.callNote = '新人免扣'; }
         else if (p < 0 && r.metrics.deal > 0) { p = 0; r.callNote = '👑 成交免扣'; }
@@ -2412,7 +2414,7 @@
         effective: callRecorded.reduce((s, r) => s + r.callEffective, 0),
         recorded: callRecorded.length,
         members: members.length,
-        target: callTarget, teamTotal: callTeamTotal, met: callMet, anyRecorded: callAnyRecorded,
+        target: callTarget, teamTotal: callTeamTotal, met: callMet, anyRecorded: callAnyRecorded, rest: callRest,
         leave: members.filter(r => r.leave).length
       };
       const penalty = dayPens.reduce((s, p) => s + (Number(p.points) || 0), 0) * (eff.lateMult || 1);
@@ -2421,6 +2423,8 @@
                weather: wx.w, weatherEff: wx.eff, weatherNote: wx.note, holiday, callSummary };
     }
 
+    // 週日（0）、週一（1）為通時休息日：通時不列入計分
+    function isCallRestDay(date) { const d = new Date(date + 'T12:00:00').getDay(); return d === 0 || d === 1; }
     function isHoliday(date) { return Array.isArray(holidays) && holidays.includes(date); }
 
     function holidayChip(date) {
@@ -2974,7 +2978,7 @@
       Object.entries(data).forEach(([mid, v]) => {
         const el = document.getElementById('sm_sub_' + mid);
         const eff = v.callMinutes === null ? (!v.leave && callBonusOf(v) > 0 ? callBonusOf(v) : null) : v.callMinutes + callBonusOf(v);
-        const cp = callTimePoints(eff);
+        const cp = isCallRestDay(date) ? 0 : callTimePoints(eff);
         if (el) el.textContent = `${calculateMemberPoints(v)} 點${eff !== null ? `｜總通時 ${eff} 分 ${cp ? fmtSigned(cp) : '±0'}` : ''}`;
       });
 
@@ -4072,7 +4076,7 @@ function doPost(e) {
           <td rowspan="${r.count}" class="py-2.5 px-3 text-right font-mono font-bold text-sm align-middle border-l border-slate-800 ${r.teamFinal > 0 ? 'text-amber-300' : r.teamFinal < 0 ? 'text-rose-300' : 'text-slate-500'}">
             ${r.teamFinal.toFixed(1)}
             ${r.earned > 0 ? `<div class="mt-1 text-[10px] font-sans text-rose-300">🎁 ${r.earned} 張</div>` : ''}
-            ${r.callSummary.anyRecorded ? `<div class="mt-1 text-[10px] font-sans font-normal ${r.callSummary.met ? 'text-emerald-300' : 'text-rose-300'}">📞 ${r.callSummary.teamTotal}/${r.callSummary.target} 分 ${r.callSummary.met ? '✓達標' : '✗未達標'}</div>` : ''}
+            ${r.callSummary.rest ? `<div class="mt-1 text-[10px] font-sans font-normal text-slate-400">📞 週日週一通時不計分</div>` : r.callSummary.anyRecorded ? `<div class="mt-1 text-[10px] font-sans font-normal ${r.callSummary.met ? 'text-emerald-300' : 'text-rose-300'}">📞 ${r.callSummary.teamTotal}/${r.callSummary.target} 分 ${r.callSummary.met ? '✓達標' : '✗未達標'}</div>` : ''}
           </td>` : '';
         return `
           <tr class="${zero ? 'bg-slate-950/30' : 'hover:bg-slate-800/40'} ${last ? 'border-b-2 border-slate-700/70' : ''}">
@@ -4201,7 +4205,7 @@ function doPost(e) {
           </tr>`;
         }).join('') + `<tr class="bg-violet-950/40 border-b-2 border-slate-700/70 font-bold">
             <td class="py-2 px-3 text-violet-200">隊伍小計（${g.recorded}/${g.members.length} 人已登記）
-              <div class="text-[10px] font-normal ${g.days[0].callSummary.met ? 'text-emerald-300' : 'text-rose-300'}">責任額 ${g.days[0].callSummary.target} 分${g.days[0].callSummary.leave ? `（${g.days[0].callSummary.leave} 人請假）` : ''}｜小組 ${g.days[0].callSummary.teamTotal} 分 ${g.days[0].callSummary.anyRecorded ? (g.days[0].callSummary.met ? '✓ 達標，個人不扣分' : '✗ 未達標，個人照扣') : ''}</div></td>
+              ${g.days[0].callSummary.rest ? `<div class="text-[10px] font-normal text-slate-400">📅 週日週一休息日：通時不加分、不扣分</div>` : `<div class="text-[10px] font-normal ${g.days[0].callSummary.met ? 'text-emerald-300' : 'text-rose-300'}">責任額 ${g.days[0].callSummary.target} 分${g.days[0].callSummary.leave ? `（${g.days[0].callSummary.leave} 人請假）` : ''}｜小組 ${g.days[0].callSummary.teamTotal} 分 ${g.days[0].callSummary.anyRecorded ? (g.days[0].callSummary.met ? '✓ 達標，個人不扣分' : '✗ 未達標，個人照扣') : ''}</div>`}</td>
             <td class="py-2 px-3 text-right font-mono">${fmtMin(g.actual)}</td>
             <td class="py-2 px-3 text-right font-mono">${fmtMin(g.bonus)}</td>
             <td class="py-2 px-3 text-right font-mono text-violet-100">${fmtMin(g.effective)}</td>
