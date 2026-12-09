@@ -1884,7 +1884,7 @@
     }
 
     function getStateSnapshot() {
-      return { teams, scoreLogs, cardsInventory, penaltyLogs, marqueeText, goalPoints, autoDrawSince, weatherSince, weatherOverrides, weatherNotice, monthlyBoard, holidays, seasonStamp, archivedTeams, drawPerPerson, shopConfig, coinLedger, coinEpoch, deletedIds, updatedAt: new Date().toISOString() };
+      return { teams, scoreLogs, cardsInventory, penaltyLogs, marqueeText, goalPoints, autoDrawSince, weatherSince, weatherOverrides, weatherNotice, monthlyBoard, holidays, seasonStamp, archivedTeams, drawPerPerson, shopConfig, coinLedger, coinEpoch, deletedIds, appVer: APP_DATA_VER, updatedAt: new Date().toISOString() };
     }
 
     function adoptState(data) {
@@ -1989,6 +1989,10 @@
     }
 
     // ===== 得分／扣分紀錄合併（避免舊裝置把雲端較新的紀錄蓋掉）=====
+    const APP_DATA_VER = 2;
+    // 這個時間之後建立／修改的紀錄，刪除時一定會留下刪除記號；雲端少了又沒有刪除記號 → 視為被舊資料蓋掉，自動補回
+    const TOMB_ERA = '2026-12-09T09:00:00.000Z';
+    let lastHealCount = 0;
     const newRecId = pre => `${pre}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const recKey = r => `${r.id}|${r.date}|${r.teamId}`;
     const recStamp = r => String((r && (r.editedAt || r.createdAt)) || '');
@@ -2005,8 +2009,14 @@
       (local || []).forEach(l => {
         if (!l || !l.id) return;
         const r = map.get(recKey(l));
-        if (r) { if (recStamp(l) > recStamp(r)) map.set(recKey(l), l); }
-        else if (!sinceAt || recStamp(l) > sinceAt) map.set(recKey(l), l); // 上次同步後才新增的 → 保留；更早的 → 代表雲端已刪除
+        if (r) { if (recStamp(l) > recStamp(r)) map.set(recKey(l), l); return; }
+        if (tomb[l.id]) return; // 有刪除記號 → 真的被刪除
+        const fresh = !!sinceAt && recStamp(l) > sinceAt; // 上次同步後才新增的
+        const protectedRec = recStamp(l) >= TOMB_ERA;   // 新制紀錄：沒有刪除記號就不該消失
+        if (fresh || protectedRec) {
+          map.set(recKey(l), l);
+          if (!fresh) lastHealCount++;
+        }
       });
       return [...map.values()].filter(x => !(tomb[x.id] && tomb[x.id] >= recStamp(x)));
     }
@@ -2019,6 +2029,7 @@
     // 把雲端資料併進本機（只處理得分與扣分紀錄；回傳是否有變動）
     function mergeRemoteRecords(remote) {
       if (!remote) return false;
+      lastHealCount = 0;
       const before = JSON.stringify([scoreLogs, penaltyLogs]);
       const tomb = { ...(parseMaybe(remote.deletedIds) || {}) };
       Object.entries(deletedIds).forEach(([k, v]) => { if (!tomb[k] || v > tomb[k]) tomb[k] = v; });
@@ -2074,7 +2085,7 @@
           if (!admin) adoptState(remote);
           else if (String(remote.seasonStamp || '') === String(seasonStamp || '') && mergeRemoteRecords(remote)) {
             cardsChanged = true; // 有併入其他裝置的新紀錄，存完後重新整理畫面
-            showToast('🔄 已併入其他裝置的最新紀錄', 'info');
+            if (lastHealCount) warnHealed(remote); else showToast('🔄 已併入其他裝置的最新紀錄', 'info');
           }
           cardsInventory = merged;
           coinLedger = mergedLedger.filter(e => !coinEpoch || String(e.at) >= coinEpoch);
@@ -2089,6 +2100,7 @@
           body: JSON.stringify({ action: 'save', payload })
         });
         setKnownRemoteAt(payload.savedAt);
+        if (admin) saveLocalSnapshot(getStateSnapshot());
 
         saveToLocalStorage();
         if (!admin) renderAll();
@@ -3370,7 +3382,12 @@
       if (!file) return;
       let data;
       try { data = JSON.parse(await file.text()); } catch (e) { showToast('這不是有效的備份檔', 'error'); return; }
-      if (!data || !Array.isArray(data.teams) || !Array.isArray(data.scoreLogs)) { showToast('備份檔內容不完整', 'error'); return; }
+      await restoreFromData(data);
+    }
+
+    async function restoreFromData(data) {
+      if (!data || !Array.isArray(parseMaybe(data.teams)) || !Array.isArray(parseMaybe(data.scoreLogs))) { showToast('備份內容不完整', 'error'); return; }
+      data = { ...data, teams: parseMaybe(data.teams), scoreLogs: parseMaybe(data.scoreLogs) };
       const ok = await uiConfirm('從備份還原', `備份時間：${data.exportDate || '未知'}\n得分紀錄 ${data.scoreLogs.length} 筆。\n\n目前網站上的資料會被這份備份取代，確定嗎？`, { danger: true, okText: '還原' });
       if (!ok) return;
       const now = new Date().toISOString();
@@ -3378,6 +3395,7 @@
       const tomb = cardsInventory.filter(c => !keepIds.has(c.instanceId)).map(c => ({ ...c, status: 'deleted', updatedAt: now }));
       adoptState(data);
       seasonStamp = now;
+      deletedIds = {};
       cardsInventory = [...cardsInventory.map(c => ({ ...c, updatedAt: now })), ...tomb];
       closeConfigModal();
       populateTeamSelects();
@@ -3463,6 +3481,14 @@
                 從備份還原…
                 <input type="file" accept=".json,application/json" onchange="restoreFromBackup(this)" class="hidden">
               </label>
+            </div>
+            <div class="border-t border-rose-500/30 pt-3">
+              <div class="text-sm font-bold text-sky-300">🕘 本機自動快照</div>
+              <p class="text-[11px] text-slate-400 mt-1">這台管理員裝置每小時自動保存一份雲端資料（保留約 3 天）。資料若不見，選擇不見之前的時間還原即可。</p>
+              <div class="flex flex-wrap items-center gap-2 mt-2">
+                <select id="cfg_snapshot" class="flex-1 min-w-[200px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white">${snapshotOptions()}</select>
+                <button type="button" onclick="restoreFromSnapshot()" class="px-3 py-2 bg-sky-700 hover:bg-sky-600 rounded-lg text-xs font-bold text-white">還原這份快照</button>
+              </div>
             </div>
           </div>
         </div>`;
@@ -3766,10 +3792,15 @@
       setSyncIndicator('load', '載入試算表中...');
       try {
         const data = await fetchCloudState();
-        if (data) {
+        if (data && isAdmin() && String(data.seasonStamp || '') === String(seasonStamp || '')) {
+          adoptRemoteKeepingLocal(data);
+          setSyncIndicator('ok', '試算表已連線');
+          if (!isSilent) showToast('✅ 成功與 Google 試算表同步！', 'success');
+        } else if (data) {
           adoptState(data);
           setKnownRemoteAt(data.updatedAt);
           saveToLocalStorage();
+          if (isAdmin()) saveLocalSnapshot(data);
           populateTeamSelects();
           renderAll();
           setSyncIndicator('ok', '試算表已連線');
@@ -3791,6 +3822,59 @@
       if (cabin && !cabin.classList.contains('hidden') && !cabin.contains(document.activeElement)) renderCabin();
     }
 
+    // 管理員裝置：採用雲端資料，但保留本機有、雲端卻不見的紀錄（被舊分頁蓋掉時自動補回並寫回雲端）
+    function adoptRemoteKeepingLocal(remote) {
+      const local = { scoreLogs, penaltyLogs, deletedIds, cardsInventory, coinLedger };
+      adoptState(remote);
+      scoreLogs = local.scoreLogs; penaltyLogs = local.penaltyLogs; deletedIds = local.deletedIds;
+      mergeRemoteRecords(remote);
+      cardsInventory = mergeCards(local.cardsInventory, normalizeCardList(parseMaybe(remote.cardsInventory) || []));
+      coinLedger = mergeLedger(local.coinLedger, parseMaybe(remote.coinLedger) || []).filter(e => !coinEpoch || String(e.at) >= coinEpoch);
+      setKnownRemoteAt(remote.updatedAt);
+      saveToLocalStorage();
+      saveLocalSnapshot(getStateSnapshot()); // 存合併後（含補回）的資料
+      populateTeamSelects();
+      renderAll();
+      if (lastHealCount) { warnHealed(remote); triggerCloudSave(); }
+      else if (remote.updatedAt > TOMB_ERA && !(Number(remote.appVer) >= APP_DATA_VER)) warnOldClient();
+    }
+    function warnOldClient() {
+      showToast('⚠️ 偵測到舊版網頁寫入過資料：請把所有裝置上開著的本網頁「重新整理」一次', 'error');
+    }
+    function warnHealed(remote) {
+      const old = !(Number(remote && remote.appVer) >= APP_DATA_VER);
+      showToast(`🛟 雲端少了 ${lastHealCount} 筆紀錄，已用這台裝置的資料自動補回${old ? '（原因：有舊版網頁寫入，請把所有裝置的本網頁重新整理）' : ''}`, 'error');
+    }
+
+    // 本機自動快照：管理員裝置每小時留一份雲端資料，最多 72 份（約 3 天），可在「戰隊設定」裡還原
+    const SNAP_KEY = 'PIRATE_QUEST_SNAPSHOTS_V1';
+    function readSnapshots() { try { return JSON.parse(localStorage.getItem(SNAP_KEY) || '[]'); } catch (e) { return []; } }
+    function saveLocalSnapshot(state) {
+      if (!isAdmin() || !state) return;
+      try {
+        const snaps = readSnapshots();
+        const hour = new Date().toISOString().slice(0, 13);
+        const entry = { at: new Date().toISOString(), logs: (parseMaybe(state.scoreLogs) || []).length, pens: (parseMaybe(state.penaltyLogs) || []).length, lz: LZString.compressToBase64(JSON.stringify(state)) };
+        if (snaps.length && snaps[snaps.length - 1].at.slice(0, 13) === hour) snaps[snaps.length - 1] = entry; else snaps.push(entry);
+        while (snaps.length > 72) snaps.shift();
+        localStorage.setItem(SNAP_KEY, JSON.stringify(snaps));
+      } catch (e) { console.warn('snapshot save failed', e); }
+    }
+    function snapshotOptions() {
+      const snaps = readSnapshots();
+      if (!snaps.length) return '<option value="">（這台裝置還沒有快照）</option>';
+      return snaps.map((s, i) => [s, i]).reverse().map(([s, i]) => `<option value="${i}">${new Date(s.at).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}｜得分 ${s.logs} 筆・扣分 ${s.pens} 筆</option>`).join('');
+    }
+    async function restoreFromSnapshot() {
+      const sel = document.getElementById('cfg_snapshot');
+      const snap = readSnapshots()[Number(sel && sel.value)];
+      if (!sel || sel.value === '' || !snap) return;
+      let data;
+      try { data = JSON.parse(LZString.decompressFromBase64(snap.lz)); } catch (e) { showToast('快照讀取失敗', 'error'); return; }
+      data.exportDate = new Date(snap.at).toLocaleString('zh-TW');
+      await restoreFromData(data);
+    }
+
     // 管理員裝置也定期抓雲端最新資料（輸入中、彈窗開著、正在存檔時跳過），避免開著舊分頁把新資料蓋掉
     let adminRefreshBusy = false;
     async function adminBackgroundRefresh() {
@@ -3807,16 +3891,7 @@
           if (String(remote.seasonStamp || '') > String(seasonStamp || '')) { adoptState(remote); setKnownRemoteAt(remote.updatedAt); saveToLocalStorage(); populateTeamSelects(); renderAll(); }
           return;
         }
-        const local = { scoreLogs, penaltyLogs, deletedIds, cardsInventory, coinLedger };
-        adoptState(remote);
-        scoreLogs = local.scoreLogs; penaltyLogs = local.penaltyLogs; deletedIds = local.deletedIds;
-        mergeRemoteRecords(remote);
-        cardsInventory = mergeCards(local.cardsInventory, normalizeCardList(parseMaybe(remote.cardsInventory) || []));
-        coinLedger = mergeLedger(local.coinLedger, parseMaybe(remote.coinLedger) || []).filter(e => !coinEpoch || String(e.at) >= coinEpoch);
-        setKnownRemoteAt(remote.updatedAt);
-        saveToLocalStorage();
-        populateTeamSelects();
-        renderAll();
+        adoptRemoteKeepingLocal(remote);
         setSyncIndicator('ok', '試算表已連線');
       } catch (e) {
         console.info('[試算表] 背景更新失敗：', e && e.message);
@@ -4710,7 +4785,7 @@ function doPost(e) {
     ['openScoreModal', 'deleteLogEntry', 'openGachaModal', 'openCardManagementModal', 'openConfigModal', 'openGoogleSheetModal',
      'openDeployModal', 'openPenaltyModal', 'deletePenaltyEntry', 'openMarqueeModal', 'saveMarquee', 'quickPenalty',
      'openTeamAccessModal', 'resetTeamCode', 'openWeatherModal', 'saveWeather', 'openMonthlyModal', 'saveMonthly',
-     'startNewSeason', 'restoreFromBackup', 'setCustomTeamCode', 'restoreTeam', 'openCoinGrantModal', 'openShopConfigModal', 'saveShopConfig']
+     'startNewSeason', 'restoreFromBackup', 'restoreFromSnapshot', 'setCustomTeamCode', 'restoreTeam', 'openCoinGrantModal', 'openShopConfigModal', 'saveShopConfig']
       .forEach(name => {
         const original = window[name];
         window[name] = async function (...args) {
