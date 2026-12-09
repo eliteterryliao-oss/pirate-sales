@@ -1787,6 +1787,8 @@
     let teams = JSON.parse(JSON.stringify(DEFAULT_TEAMS));
     let scoreLogs = [];
     let cardsInventory = []; // { id, cardId, teamId, dateDrawn, scheduledDate, status: 'held' | 'scheduled' | 'used', targetTeamId }
+    let deletedIds = {}; // 刪除紀錄 { id: 刪除時間 }，讓其他裝置的舊資料不會把已刪除的紀錄帶回來
+    let knownRemoteAt = ''; // 這台裝置最後一次與雲端對齊時，雲端資料的時間
     let penaltyLogs = []; // 海嘯扣分紀錄 { id, date, teamId, member, memberName, minutes, points, note, createdAt }
     let marqueeText = ''; // 跑馬燈公告
     let goalPoints = 100; // 黃金島總目標點數（可在設定中修改）
@@ -1882,7 +1884,7 @@
     }
 
     function getStateSnapshot() {
-      return { teams, scoreLogs, cardsInventory, penaltyLogs, marqueeText, goalPoints, autoDrawSince, weatherSince, weatherOverrides, weatherNotice, monthlyBoard, holidays, seasonStamp, archivedTeams, drawPerPerson, shopConfig, coinLedger, coinEpoch, updatedAt: new Date().toISOString() };
+      return { teams, scoreLogs, cardsInventory, penaltyLogs, marqueeText, goalPoints, autoDrawSince, weatherSince, weatherOverrides, weatherNotice, monthlyBoard, holidays, seasonStamp, archivedTeams, drawPerPerson, shopConfig, coinLedger, coinEpoch, deletedIds, updatedAt: new Date().toISOString() };
     }
 
     function adoptState(data) {
@@ -1906,6 +1908,7 @@
       if (data.shopConfig) shopConfig = parseMaybe(data.shopConfig);
       if (data.coinLedger) coinLedger = parseMaybe(data.coinLedger) || [];
       if (typeof data.coinEpoch === 'string') coinEpoch = data.coinEpoch;
+      if (data.deletedIds && typeof data.deletedIds === 'object') deletedIds = { ...parseMaybe(data.deletedIds) };
       normalizeState();
     }
 
@@ -1985,6 +1988,50 @@
       return [...map.values()];
     }
 
+    // ===== 得分／扣分紀錄合併（避免舊裝置把雲端較新的紀錄蓋掉）=====
+    const newRecId = pre => `${pre}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const recKey = r => `${r.id}|${r.date}|${r.teamId}`;
+    const recStamp = r => String((r && (r.editedAt || r.createdAt)) || '');
+    function markDeleted(ids) {
+      const now = new Date().toISOString();
+      (ids || []).forEach(id => { if (id) deletedIds[id] = now; });
+      // 只保留 60 天內的刪除紀錄
+      const cutoff = new Date(Date.now() - 60 * 864e5).toISOString();
+      Object.keys(deletedIds).forEach(k => { if (deletedIds[k] < cutoff) delete deletedIds[k]; });
+    }
+    function mergeRecordList(local, remote, tomb, sinceAt) {
+      const map = new Map();
+      (remote || []).forEach(r => { if (r && r.id) map.set(recKey(r), r); });
+      (local || []).forEach(l => {
+        if (!l || !l.id) return;
+        const r = map.get(recKey(l));
+        if (r) { if (recStamp(l) > recStamp(r)) map.set(recKey(l), l); }
+        else if (!sinceAt || recStamp(l) > sinceAt) map.set(recKey(l), l); // 上次同步後才新增的 → 保留；更早的 → 代表雲端已刪除
+      });
+      return [...map.values()].filter(x => !(tomb[x.id] && tomb[x.id] >= recStamp(x)));
+    }
+    // 同一隊同一天若有多筆「每日戰績編輯」的整合紀錄，只留最新那筆（它已包含當時的全部數字）
+    function dedupeTeamDays(logs) {
+      const latest = {};
+      logs.forEach(l => { if (l.editedAt) { const k = l.date + '|' + l.teamId; if (!latest[k] || l.editedAt > latest[k].editedAt) latest[k] = l; } });
+      return logs.filter(l => { const L = latest[l.date + '|' + l.teamId]; return !L || l === L || recStamp(l) > L.editedAt; });
+    }
+    // 把雲端資料併進本機（只處理得分與扣分紀錄；回傳是否有變動）
+    function mergeRemoteRecords(remote) {
+      if (!remote) return false;
+      const before = JSON.stringify([scoreLogs, penaltyLogs]);
+      const tomb = { ...(parseMaybe(remote.deletedIds) || {}) };
+      Object.entries(deletedIds).forEach(([k, v]) => { if (!tomb[k] || v > tomb[k]) tomb[k] = v; });
+      deletedIds = tomb;
+      scoreLogs = dedupeTeamDays(mergeRecordList(scoreLogs, parseMaybe(remote.scoreLogs) || [], tomb, knownRemoteAt));
+      penaltyLogs = mergeRecordList(penaltyLogs, parseMaybe(remote.penaltyLogs) || [], tomb, knownRemoteAt);
+      return JSON.stringify([scoreLogs, penaltyLogs]) !== before;
+    }
+    function setKnownRemoteAt(v) {
+      knownRemoteAt = String(v || '');
+      try { localStorage.setItem(LOCAL_STORAGE_KEY + '_remoteAt', knownRemoteAt); } catch (e) {}
+    }
+
     // 存檔：管理員寫入全部資料；船隊只寫入卡牌變動（其餘以雲端最新資料為準）；訪客不寫入
     let saveQueue = Promise.resolve();
     function triggerCloudSave() {
@@ -2004,7 +2051,7 @@
         try {
           remote = await fetchCloudState();
         } catch (e) {
-          if (!admin) throw e; // 船隊裝置讀不到雲端時不寫入，避免舊資料蓋掉正式紀錄
+          throw e; // 讀不到雲端時一律不寫入（管理員也一樣），避免舊資料蓋掉正式紀錄；本機資料仍保留，下次存檔會一起送出
         }
 
         // 其他裝置已重置或還原過：這台的資料是舊的，改用雲端資料並放棄這次寫入
@@ -2025,21 +2072,27 @@
           const merged = mergeCards(cardsInventory, remoteCards);
           const mergedLedger = mergeLedger(coinLedger, parseMaybe(remote.coinLedger) || []);
           if (!admin) adoptState(remote);
+          else if (String(remote.seasonStamp || '') === String(seasonStamp || '') && mergeRemoteRecords(remote)) {
+            cardsChanged = true; // 有併入其他裝置的新紀錄，存完後重新整理畫面
+            showToast('🔄 已併入其他裝置的最新紀錄', 'info');
+          }
           cardsInventory = merged;
           coinLedger = mergedLedger.filter(e => !coinEpoch || String(e.at) >= coinEpoch);
           cardsChanged = JSON.stringify(cardsInventory) !== before;
         }
 
+        const payload = packForCloud();
         await fetch(gasUrl, {
           method: 'POST',
           mode: 'no-cors',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'save', payload: packForCloud() })
+          body: JSON.stringify({ action: 'save', payload })
         });
+        setKnownRemoteAt(payload.savedAt);
 
         saveToLocalStorage();
         if (!admin) renderAll();
-        else if (cardsChanged) { renderCardStash(); renderLeaderboard(); updateGachaEligibilityIndicator(); }
+        else if (cardsChanged) renderAll();
         setSyncIndicator('ok', '試算表已同步');
         return true;
       } catch (e) {
@@ -2063,6 +2116,7 @@
       } catch (e) {}
 
       loadFromLocalStorage();
+      try { knownRemoteAt = localStorage.getItem(LOCAL_STORAGE_KEY + '_remoteAt') || ''; } catch (e) {}
 
       const options = { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' };
       document.getElementById('currentDateDisplay').textContent = new Date().toLocaleDateString('zh-TW', options);
@@ -2083,7 +2137,9 @@
 
       // 非管理員裝置每分鐘自動更新，讓船隊即時看到新分數與抽卡提示
       const autoRefresh = () => {
-        if (gasUrl && !isAdmin() && document.visibilityState === 'visible') syncFromGoogleSheet(true);
+        if (!gasUrl || document.visibilityState !== 'visible') return;
+        if (!isAdmin()) syncFromGoogleSheet(true);
+        else adminBackgroundRefresh();
       };
       setInterval(autoRefresh, 60000);
       document.addEventListener('visibilitychange', autoRefresh);
@@ -3015,7 +3071,7 @@
       if (!date || !team) return;
 
       const before = drawsEarned(team, date);
-      scoreLogs.push({ id: 'log-' + Date.now(), date, teamId, members: readScoreModalMembers(), createdAt: new Date().toISOString() });
+      scoreLogs.push({ id: newRecId('log'), date, teamId, members: readScoreModalMembers(), createdAt: new Date().toISOString() });
       const after = drawsEarned(team, date);
 
       if (after > before) {
@@ -3034,6 +3090,7 @@
       const [date, teamId] = String(key).split('|');
       const team = teams.find(t => t.id === teamId);
       if (!await uiConfirm('刪除得分紀錄', `確定刪除 ${date} ${team ? team.name : ''} 的全部得分紀錄？（已抽出的卡牌不會收回）`, { danger: true, okText: '刪除' })) return;
+      markDeleted(scoreLogs.filter(l => l.date === date && l.teamId === teamId).map(l => l.id));
       scoreLogs = scoreLogs.filter(l => !(l.date === date && l.teamId === teamId));
       renderAll();
       triggerCloudSave();
@@ -3711,6 +3768,7 @@
         const data = await fetchCloudState();
         if (data) {
           adoptState(data);
+          setKnownRemoteAt(data.updatedAt);
           saveToLocalStorage();
           populateTeamSelects();
           renderAll();
@@ -3731,6 +3789,38 @@
       checkTeamDrawPrompt(false);
       const cabin = document.getElementById('teamCabinModal');
       if (cabin && !cabin.classList.contains('hidden') && !cabin.contains(document.activeElement)) renderCabin();
+    }
+
+    // 管理員裝置也定期抓雲端最新資料（輸入中、彈窗開著、正在存檔時跳過），避免開著舊分頁把新資料蓋掉
+    let adminRefreshBusy = false;
+    async function adminBackgroundRefresh() {
+      if (adminRefreshBusy || !gasUrl || !isAdmin()) return;
+      const ae = document.activeElement;
+      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+      if ([...document.querySelectorAll('[id$="Modal"]')].some(m => !m.classList.contains('hidden') && m.offsetParent !== null)) return;
+      adminRefreshBusy = true;
+      try {
+        await saveQueue; // 等正在進行的存檔完成
+        const remote = await fetchCloudState();
+        if (!remote) return;
+        if (String(remote.seasonStamp || '') !== String(seasonStamp || '')) {
+          if (String(remote.seasonStamp || '') > String(seasonStamp || '')) { adoptState(remote); setKnownRemoteAt(remote.updatedAt); saveToLocalStorage(); populateTeamSelects(); renderAll(); }
+          return;
+        }
+        const local = { scoreLogs, penaltyLogs, deletedIds, cardsInventory, coinLedger };
+        adoptState(remote);
+        scoreLogs = local.scoreLogs; penaltyLogs = local.penaltyLogs; deletedIds = local.deletedIds;
+        mergeRemoteRecords(remote);
+        cardsInventory = mergeCards(local.cardsInventory, normalizeCardList(parseMaybe(remote.cardsInventory) || []));
+        coinLedger = mergeLedger(local.coinLedger, parseMaybe(remote.coinLedger) || []).filter(e => !coinEpoch || String(e.at) >= coinEpoch);
+        setKnownRemoteAt(remote.updatedAt);
+        saveToLocalStorage();
+        populateTeamSelects();
+        renderAll();
+        setSyncIndicator('ok', '試算表已連線');
+      } catch (e) {
+        console.info('[試算表] 背景更新失敗：', e && e.message);
+      } finally { adminRefreshBusy = false; }
     }
 
     function copyGasScriptCode() {
@@ -3921,7 +4011,7 @@ function doPost(e) {
       }
 
       penaltyLogs.push({
-        id: 'pen-' + Date.now(),
+        id: newRecId('pen'),
         date,
         teamId,
         member,
@@ -3942,6 +4032,7 @@ function doPost(e) {
       const entry = penaltyLogs.find(p => p.id === penId);
       if (!entry) return;
       if (!await uiConfirm('刪除扣分紀錄', `確定刪除這筆扣分紀錄？（${entry.date} ${entry.memberName} −${entry.points}）`, { danger: true, okText: '刪除' })) return;
+      markDeleted([penId]);
       penaltyLogs = penaltyLogs.filter(p => p.id !== penId);
       renderAll();
       triggerCloudSave();
@@ -4347,7 +4438,8 @@ function doPost(e) {
       if (merged[mid][key] === value && day.logs.length) return false;
       merged[mid][key] = value;
 
-      const keepId = day.logs[0]?.id || ('log-' + Date.now());
+      const keepId = day.logs[0]?.id || newRecId('log');
+      markDeleted(scoreLogs.filter(l => l.date === date && l.teamId === teamId && l.id !== keepId).map(l => l.id));
       scoreLogs = scoreLogs.filter(l => !(l.date === date && l.teamId === teamId));
       scoreLogs.push({ id: keepId, date, teamId, members: merged, editedAt: new Date().toISOString() });
       return true;
