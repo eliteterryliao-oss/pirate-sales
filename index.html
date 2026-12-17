@@ -1718,7 +1718,7 @@
         category: '大洗牌',
         rarity: 'CHAOS',
         icon: 'fa-shuffle',
-        desc: '只在 Yuto、DaiSuke、Vince、Viber 四人之間交換！使用後隔天生效：自家這 4 人中的那位，與「隨機抽出的另一艘船」上的那位互換，無法指定艦隊。兩人都帶著累積個人戰功分跳槽（原隊伍扣除、新隊伍加上）。對方當天若預約了免死金牌則無效。',
+        desc: '只在 Yuto、DaiSuke、Vince、Viber 四人之間交換！使用後隔天生效：自家這 4 人中的那位，與「隨機抽出的另一艘船」上的那位互換，無法指定艦隊。兩人都帶著累積個人戰功分跳槽（原隊伍扣除、新隊伍加上）。被抽中的船手上若有免死金牌，會自動擋下（換水手卡與一張免死金牌都會用掉）。',
         color: '#f59e0b'
       },
       {
@@ -2157,7 +2157,34 @@
       document.addEventListener('visibilitychange', autoRefresh);
     };
 
+    // 換水手生效日到了：把被擋下時消耗的免死金牌、以及用掉的換水手卡寫進卡庫（管理員或船隊裝置執行）
+    let settlingSwaps = false;
+    function settleSwapCards() {
+      if (settlingSwaps || !(isAdmin() || currentTeam())) return false;
+      const now = new Date().toISOString();
+      let changed = false;
+      resolveSwaps().results.forEach(r => {
+        if (r.status === 'pending') return;
+        const c = r.card;
+        if (r.status === 'blocked' && r.shield && r.shield.id && !r.shield.settled) {
+          const sh = cardsInventory.find(x => x.instanceId === r.shield.id);
+          if (sh && sh.status === 'held') {
+            Object.assign(sh, { status: 'used', scheduledDate: r.date, consumedBy: c.instanceId, consumedOn: r.date, updatedAt: now });
+            changed = true;
+          }
+        }
+        if (c.status === 'scheduled') { c.status = 'used'; c.updatedAt = now; changed = true; }
+      });
+      if (changed) {
+        swapCache = {};
+        settlingSwaps = true;
+        setTimeout(() => { settlingSwaps = false; renderAll(); triggerCloudSave(); }, 0);
+      }
+      return changed;
+    }
+
     function renderAll() {
+      settleSwapCards();
       renderLeaderboard();
       renderNauticalMap();
       renderCardStash();
@@ -2253,12 +2280,25 @@
         .filter(c => c.cardId === 'C4' && c.scheduledDate && (isPoolSwap(c) || (c.targetTeamId && c.swapMemberKey)) && (c.status === 'scheduled' || c.status === 'used'))
         .sort((a, b) => (a.scheduledDate + a.instanceId).localeCompare(b.scheduledDate + b.instanceId));
       const key = localDateStr() + JSON.stringify(swapCards.map(c => [c.instanceId, c.teamId, c.scheduledDate, c.targetTeamId, c.swapMemberKey, c.status]))
-        + JSON.stringify(teams.map(t => [t.id, t.members])) + JSON.stringify(cardsInventory.filter(c => c.cardId === 'C5').map(c => [c.teamId, c.scheduledDate, c.status]));
+        + JSON.stringify(teams.map(t => [t.id, t.members])) + JSON.stringify(cardsInventory.filter(c => c.cardId === 'C5').map(c => [c.instanceId, c.teamId, c.scheduledDate, c.status, c.dateDrawn, c.consumedBy]));
       if (swapCache.key === key) return swapCache.value;
 
       const moves = [];
       const results = [];
       const today = localDateStr();
+      // 免死金牌是「被動」防護：對方手上有沒用掉的金牌就會自動擋下並消耗一張
+      const usedShields = new Set(cardsInventory.filter(x => x.cardId === 'C5' && x.consumedBy).map(x => x.instanceId));
+      const shieldFor = (teamId, D, swapId) => {
+        const linked = cardsInventory.find(x => x.cardId === 'C5' && x.teamId === teamId && x.consumedBy === swapId);
+        if (linked) return { id: linked.instanceId, settled: true };
+        if (cardsInventory.some(x => x.cardId === 'C5' && x.teamId === teamId && x.scheduledDate === D && !x.consumedBy &&
+          (x.status === 'scheduled' || x.status === 'used'))) return { id: null, settled: true };
+        const held = cardsInventory
+          .filter(x => x.cardId === 'C5' && x.teamId === teamId && x.status === 'held' && String(x.dateDrawn || '') <= D && !usedShields.has(x.instanceId))
+          .sort((a, b) => (String(a.dateDrawn || '') + a.instanceId).localeCompare(String(b.dateDrawn || '') + b.instanceId))[0];
+        if (held) { usedShields.add(held.instanceId); return { id: held.instanceId, settled: false }; }
+        return null;
+      };
       const rosterAt = (teamId, date) => {
         const team = teams.find(t => t.id === teamId);
         const set = new Set(baseRoster(team, date));
@@ -2280,7 +2320,8 @@
           const tgt = cands[hashStr('pq-swap-team:' + c.instanceId) % cands.length];
           res.to = tgt.id;
           res.y = rosterAt(tgt.id, D).find(g => SWAP_POOL.includes(g));
-          if (teamHasCardOn(tgt.id, D, 'C5')) { res.status = 'blocked'; results.push(res); return; }
+          const sh = shieldFor(tgt.id, D, c.instanceId);
+          if (sh) { res.status = 'blocked'; res.shield = sh; results.push(res); return; }
           res.status = 'done';
           moves.push({ gkey: res.x, from: c.teamId, to: tgt.id, date: D, card: c.instanceId });
           moves.push({ gkey: res.y, from: tgt.id, to: c.teamId, date: D, card: c.instanceId });
@@ -2293,7 +2334,8 @@
         const own = rosterAt(c.teamId, D);
         const target = rosterAt(c.targetTeamId, D);
         if (!own.includes(c.swapMemberKey) || target.length === 0) { res.status = 'invalid'; results.push(res); return; }
-        if (teamHasCardOn(c.targetTeamId, D, 'C5')) { res.status = 'blocked'; results.push(res); return; }
+        const sh = shieldFor(c.targetTeamId, D, c.instanceId);
+        if (sh) { res.status = 'blocked'; res.shield = sh; results.push(res); return; }
         res.y = target[hashStr('pq-swap:' + c.instanceId) % target.length];
         res.status = 'done';
         moves.push({ gkey: res.x, from: c.teamId, to: c.targetTeamId, date: D, card: c.instanceId });
@@ -2421,7 +2463,8 @@
           return { w, eff: { ...w, mult: Math.round((2 - w.mult) * 100) / 100, lateMult: 1 }, note: `⛵ 逆風而行：×${w.mult} 反轉為 ×${Math.round((2 - w.mult) * 100) / 100}` };
         }
         if (teamHasCardOn(team.id, date, 'C7')) return { w, eff: WEATHER_BY_ID.cloudy, note: '🏝️ 避風港：不受天氣影響' };
-        if (teamHasCardOn(team.id, date, 'C5')) return { w, eff: WEATHER_BY_ID.cloudy, note: '🛡️ 免死金牌：擋下壞天氣' };
+        if (cardsInventory.some(c => c.teamId === team.id && c.cardId === 'C5' && c.scheduledDate === date && !c.consumedBy && (c.status === 'scheduled' || c.status === 'used')))
+          return { w, eff: WEATHER_BY_ID.cloudy, note: '🛡️ 免死金牌：擋下壞天氣' };
       }
       return { w, eff: w, note: '' };
     }
@@ -5801,6 +5844,7 @@ function doPost(e) {
               </div>
               <p class="text-[12px] text-slate-300 mt-1 leading-snug">${escapeHtml(def.desc)}</p>
               ${swapInfoText(c) ? `<p class="text-[11px] text-orange-200 mt-1 font-bold">${escapeHtml(swapInfoText(c))}</p>` : ''}
+              ${c.cardId === 'C5' && c.consumedBy ? `<p class="text-[11px] text-emerald-300 mt-1 font-bold">🛡️ ${c.consumedOn} 自動擋下換水手卡（已用掉）</p>` : ''}
               ${c.cardId === 'C6' && c.diceRolledAt ? (() => { const d = gamblerDice(c); return `<p class="text-[12px] mt-1 font-black ${d.even ? 'text-emerald-300' : 'text-rose-300'}">🎲 ${diceFace(d.a)} ${diceFace(d.b)}　${d.a} + ${d.b} = ${d.sum}（${d.even ? '雙數' : '單數'}）→ ${c.scheduledDate} 整日結算 ×${d.mult}</p>`; })() : ''}
               <p class="text-[10px] text-slate-500 mt-1">抽於 ${c.dateDrawn}${c.sourceDate ? `（${c.sourceDate} 結算）` : c.source === 'shop' ? '（商店兌換）' : '（管理員發放）'}${target ? `｜對象：${escapeHtml(target.name)}` : ''}</p>
             </div>
@@ -5899,7 +5943,7 @@ function doPost(e) {
       const tmr = tomorrowStr();
       const mine = resolveSwaps().rosterAt(t.id, tmr).find(g => SWAP_POOL.includes(g));
       if (!mine) { showToast(`${t.name} 明天沒有可交換的隊員（只限 ${SWAP_POOL_NAMES}）`, 'error'); return; }
-      const ok = await uiConfirm('🔄 換水手卡', `確定使用嗎？\n\n${tmr} 當天，你們的「${nameOfKey(mine)}」會與隨機抽出的另一艘船上的交換隊員（${SWAP_POOL.filter(g => g !== mine).map(nameOfKey).join('、')} 其中一位）互換，兩人都帶著個人戰功分跳槽。\n對方當天若預約了免死金牌則無效。\n\n使用後無法取消。`, { okText: '使用' });
+      const ok = await uiConfirm('🔄 換水手卡', `確定使用嗎？\n\n${tmr} 當天，你們的「${nameOfKey(mine)}」會與隨機抽出的另一艘船上的交換隊員（${SWAP_POOL.filter(g => g !== mine).map(nameOfKey).join('、')} 其中一位）互換，兩人都帶著個人戰功分跳槽。\n被抽中的船手上若有免死金牌，會自動擋下（這張卡和對方一張金牌都會用掉）。\n\n使用後無法取消。`, { okText: '使用' });
       if (!ok) return;
       c.swapUsedAt = new Date().toISOString();
       c.swapMode = 'pool';
