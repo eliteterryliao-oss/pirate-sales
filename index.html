@@ -512,6 +512,19 @@
 
     </div>
 
+    <!-- 卡牌使用紀錄（所有人可看）-->
+    <section class="parchment-card rounded-3xl p-5 sm:p-6 shadow-2xl">
+      <div class="flex flex-wrap items-center justify-between mb-3 gap-2">
+        <h2 class="text-lg font-bold text-amber-300 flex items-center gap-2">
+          <i class="fa-solid fa-scroll text-amber-400"></i>
+          卡牌使用紀錄
+        </h2>
+        <select id="cardLogTeam" onchange="renderCardUseLog()" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"></select>
+      </div>
+      <p class="text-xs text-slate-300 mb-3">誰在哪一天用了什麼卡、結果如何（含已預約、今日生效、已生效）。</p>
+      <div id="cardUseLog" class="space-y-2 max-h-[500px] overflow-y-auto pr-1"></div>
+    </section>
+
     <!-- SECTION 3: RECENT ACTIVITY LOG -->
     <section class="parchment-card rounded-3xl p-5 sm:p-6 shadow-2xl">
       <div class="flex flex-wrap items-center justify-between mb-4 gap-2">
@@ -2960,7 +2973,90 @@
     // ==========================================
     // 6. CARD STASH & INVENTORY RENDERING
     // ==========================================
+    // ===== 卡牌使用紀錄 =====
+    function cardResultText(c) {
+      const D = c.scheduledDate;
+      const team = teams.find(t => t.id === c.teamId);
+      const tname = id => { const t = teams.find(x => x.id === id); return t ? t.name : '（已移除的隊伍）'; };
+      const today = localDateStr();
+      if (c.cardId === 'C5' && c.consumedBy) {
+        const sw = cardsInventory.find(x => x.instanceId === c.consumedBy);
+        return { tone: 'good', text: `🛡️ 自動擋下 ${sw ? tname(sw.teamId) : '對方'} 的換水手卡（金牌已用掉）` };
+      }
+      if (c.cardId === 'C4') return { tone: 'info', text: swapInfoText(c) || '—' };
+      if (c.cardId === 'C6') {
+        const d = gamblerDice(c);
+        const head = `🎲 ${d.a} + ${d.b} = ${d.sum}（${d.even ? '雙數' : '單數'}）→ 整日結算 ×${d.mult}`;
+        if (D > today) return { tone: d.even ? 'good' : 'bad', text: `${head}，${D} 生效` };
+        const day = team ? computeTeamDay(team, D) : null;
+        return { tone: d.even ? 'good' : 'bad', text: day && day.hasEntry ? `${head}，當日結算 ${day.final} 點` : head };
+      }
+      if (D > today) return { tone: 'muted', text: `⏳ ${D} 生效` + (c.targetTeamId ? `（對象：${tname(c.targetTeamId)}）` : '') };
+      const w = weatherFor(D);
+      const wTxt = w ? `${w.icon} ${w.name}` : '無天氣資料';
+      const day = team ? computeTeamDay(team, D) : null;
+      const demos = day ? day.members.reduce((s, r) => s + (r.metrics.demo || 0), 0) : 0;
+      switch (c.cardId) {
+        case 'C1': return { tone: 'info', text: `當天全隊 Demo ${demos} 場 → Demo 分數翻倍應再加 +${demos * 2} 點（手動結算）` };
+        case 'C2': {
+          const ally = teams.find(t => t.id === c.targetTeamId);
+          if (!ally || !day) return { tone: 'muted', text: `與 ${tname(c.targetTeamId)} 結盟` };
+          const a = day.final, b = computeTeamDay(ally, D).final;
+          return { tone: 'info', text: `與 ${ally.name} 結盟：${a} 點 + ${b} 點 → 各得 ${Math.round((a + b) / 2 * 10) / 10} 點（手動結算）` };
+        }
+        case 'C3': {
+          const tg = teams.find(t => t.id === c.targetTeamId);
+          if (!tg) return { tone: 'muted', text: `突襲 ${tname(c.targetTeamId)}` };
+          const td = computeTeamDay(tg, D);
+          const n = td.members.reduce((s, r) => s + (r.metrics.demo || 0), 0);
+          return n > 0 ? { tone: 'muted', text: `突襲 ${tg.name}：對方當天 Demo ${n} 場 → 突襲失敗` }
+                       : { tone: 'good', text: `突襲 ${tg.name}：對方當天 0 場 Demo → 應扣對方 4 點（手動結算）` };
+        }
+        case 'C5': return isBadWeather(w) ? { tone: 'good', text: `🛡️ 當天 ${wTxt}，擋下壞天氣` } : { tone: 'muted', text: `當天 ${wTxt}，不是壞天氣（未觸發）` };
+        case 'C7': return isBadWeather(w) ? { tone: 'good', text: `🏝️ 當天 ${wTxt}，完全不受影響` } : { tone: 'muted', text: `當天 ${wTxt}，不是壞天氣（未觸發）` };
+        case 'C8': return isBadWeather(w) ? { tone: 'good', text: `⛵ 當天 ${wTxt}，×${w.mult} 反轉為 ×${Math.round((2 - w.mult) * 100) / 100}` } : { tone: 'muted', text: `當天 ${wTxt}，好天氣（白用了）` };
+        case 'C9': return { tone: 'info', text: `🔭 預先看到 ${D} 的天氣：${wTxt}` };
+      }
+      return { tone: 'muted', text: '—' };
+    }
+
+    function renderCardUseLog() {
+      const box = document.getElementById('cardUseLog');
+      const sel = document.getElementById('cardLogTeam');
+      if (!box || !sel) return;
+      const keep = sel.value;
+      sel.innerHTML = '<option value="">全部戰隊</option>' + teams.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join('');
+      sel.value = teams.some(t => t.id === keep) ? keep : '';
+      const today = localDateStr();
+      const list = cardsInventory
+        .filter(c => (c.status === 'scheduled' || c.status === 'used') && c.scheduledDate && teams.some(t => t.id === c.teamId) && (!sel.value || c.teamId === sel.value))
+        .sort((a, b) => (b.scheduledDate + (b.updatedAt || '')).localeCompare(a.scheduledDate + (a.updatedAt || '')))
+        .slice(0, 150);
+      if (!list.length) { box.innerHTML = '<div class="text-center py-6 text-slate-500 text-xs">目前還沒有使用過的卡牌</div>'; return; }
+      const toneColor = { good: '#6ee7b7', bad: '#fda4af', info: '#fcd34d', muted: '#94a3b8' };
+      box.innerHTML = list.map(c => {
+        const def = CARD_DATABASE.find(x => x.id === c.cardId) || { name: c.cardId, icon: 'fa-question', color: '#94a3b8' };
+        const team = teams.find(t => t.id === c.teamId);
+        const r = cardResultText(c);
+        const when = c.scheduledDate > today ? '已預約' : c.scheduledDate === today ? '今日生效' : '已生效';
+        const whenColor = c.scheduledDate > today ? '#93c5fd' : c.scheduledDate === today ? '#6ee7b7' : '#94a3b8';
+        return `<div class="flex items-start gap-3 bg-slate-900/60 border border-slate-700 rounded-xl p-3">
+          <div class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0" style="background:${def.color}22;border:1px solid ${def.color}88;color:${def.color}"><i class="fa-solid ${def.icon}"></i></div>
+          <div class="flex-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="font-mono text-slate-300">${c.scheduledDate.slice(5).replace('-', '/')}</span>
+              <span class="font-bold" style="color:${team && team.color ? team.color : '#e2e8f0'}">${escapeHtml(team ? team.name : '')}</span>
+              <span class="font-bold text-white">${escapeHtml(def.name)}</span>
+              <span class="text-[10px] font-bold px-1.5 rounded border" style="color:${whenColor};border-color:${whenColor}66">${when}</span>
+            </div>
+            <div class="text-[12px] mt-1 font-bold" style="color:${toneColor[r.tone] || '#e2e8f0'}">${escapeHtml(r.text)}</div>
+          </div>
+        </div>`;
+      }).join('');
+    }
+
     function renderCardStash() {
+      renderCardUseLog();
       const container = document.getElementById('cardStashList');
       container.innerHTML = '';
 
