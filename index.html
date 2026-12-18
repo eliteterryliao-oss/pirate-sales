@@ -578,6 +578,7 @@
       </div>
       <div id="shopMyTeam" class="hidden mb-3"></div>
       <h3 class="text-sm font-bold text-amber-200 mb-2">🛒 今日上架</h3>
+      <div id="shopXmasBanner"></div>
       <div id="shopStockList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-5"></div>
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div class="lg:col-span-2">
@@ -2162,6 +2163,9 @@
 
       await handleUrlLogin();
       scheduleChampionFilm();
+      // 商店每分鐘更新（聖誕倒數、跨日自動換貨／關店）
+      let shopDay = localDateStr();
+      setInterval(() => { const d = localDateStr(); if (d !== shopDay || isXmasSale(d)) { shopDay = d; renderShop(); } }, 60000);
       checkTeamDrawPrompt(true);
 
       // 非管理員裝置每分鐘自動更新，讓船隊即時看到新分數與抽卡提示
@@ -5420,10 +5424,23 @@ function doPost(e) {
       return activeLedger().filter(e => e.cardId === cardId && (!uptoDate || e.date <= uptoDate))
         .reduce((s, e) => s + (e.type === 'buy' ? 1 : e.type === 'sell' ? -1 : 0), 0);
     }
-    function shopPriceAt(cardId, date, uptoDate) {
+    // ===== 聖誕特賣：12/25 全卡上架、每張隨機 10%–30% 折扣，12/26 00:00 關店 =====
+    const isXmasSale = date => String(date || '').slice(5) === '12-25';
+    function xmasDiscountPct(cardId, date) {
+      if (!isXmasSale(date)) return 0;
+      return 10 + Math.floor(seededRandom('pq-xmas-v1:' + date + ':' + cardId)() * 21); // 10~30
+    }
+    function shopRegularPriceAt(cardId, date, uptoDate) {
       const p = shopConfig.prices[cardId] || { buy: 0, sell: 0 };
       const raw = p.buy + shopDailyDelta(cardId, date) + shopNetDemand(cardId, uptoDate) * (shopConfig.priceStep || 0);
       return Math.max(1, (p.sell || 0) + 1, raw);
+    }
+    function shopPriceAt(cardId, date, uptoDate) {
+      const regular = shopRegularPriceAt(cardId, date, uptoDate);
+      const pct = xmasDiscountPct(cardId, date);
+      if (!pct) return regular;
+      // 折扣後不低於回收價，避免買了馬上賣回賺錢
+      return Math.max(1, shopSellPrice(cardId), Math.floor(regular * (100 - pct) / 100));
     }
     function shopBuyPrice(cardId) { return shopPriceAt(cardId, localDateStr()); }
     function shopPriceChange(cardId) {
@@ -5445,6 +5462,7 @@ function doPost(e) {
 
     // 每日上架：依抽中機率加權隨機（越稀有越少出現），同一天所有裝置看到的都一樣
     function shopStock(date) {
+      if (isXmasSale(date)) return CARD_DATABASE.map(c => c.id); // 聖誕節：全部上架
       const rnd = seededRandom('pq-shop-v1:' + date);
       const pool = CARD_DATABASE.map(c => ({ id: c.id, w: CARD_WEIGHTS[c.id] || 10 }));
       const out = [];
@@ -5484,9 +5502,18 @@ function doPost(e) {
       const recent = activeLedger().slice(-8).reverse();
       const typeLabel = { sell: '回收', buy: '兌換', grant: '發放' };
 
+      const xmas = isXmasSale(today);
+      const banner = document.getElementById('shopXmasBanner');
+      if (banner) banner.innerHTML = xmas ? `
+        <div class="mb-4 rounded-2xl p-4 border-2 border-emerald-400/60 text-center" style="background:linear-gradient(90deg,#7f1d1d,#064e3b,#7f1d1d)">
+          <div class="text-xl sm:text-2xl font-black text-white">🎄 聖誕節限定特賣 🎅</div>
+          <div class="text-sm font-bold text-amber-200 mt-1">今天全部卡片都上架！每張隨機 10%～30% OFF</div>
+          <div class="text-xs text-emerald-200 mt-1">12/26 00:00 準時關店　⏰ 剩下 <b class="font-mono">${(() => { const end = new Date(today + 'T00:00:00'); end.setDate(end.getDate() + 1); const m = Math.max(0, Math.floor((end - new Date()) / 60000)); return `${Math.floor(m / 60)} 小時 ${m % 60} 分`; })()}</b></div>
+        </div>` : '';
       document.getElementById('shopStockList').innerHTML = stock.map(id => {
         const c = cardDefOf(id);
         const price = shopBuyPrice(id), chg = shopPriceChange(id);
+        const pct = xmasDiscountPct(id, today), regular = pct ? shopRegularPriceAt(id, today) : price;
         return `
           <div class="rounded-2xl p-3 bg-slate-900/80 border-2 flex flex-col gap-2" style="border-color:${c.color}88">
             <div class="flex items-center gap-2">
@@ -5498,7 +5525,7 @@ function doPost(e) {
             </div>
             <p class="text-[11px] text-slate-400 leading-snug flex-1">${escapeHtml(c.desc)}</p>
             <div class="flex items-end justify-between">
-              <div><span class="text-xl font-black font-mono text-amber-300">💰 ${price}</span> ${priceChangeHtml(chg)}<div class="text-[10px] text-slate-500">比昨天 ${chg > 0 ? '貴' : chg < 0 ? '便宜' : '一樣'}</div></div>
+              <div>${pct ? `<div class="flex items-center gap-1"><span class="text-[11px] font-mono text-slate-500" style="text-decoration:line-through">💰 ${regular}</span><span class="text-[10px] font-black px-1.5 rounded bg-rose-600 text-white">🎄 -${pct}%</span></div>` : ''}<span class="text-xl font-black font-mono text-amber-300">💰 ${price}</span> ${pct ? '' : priceChangeHtml(chg)}<div class="text-[10px] text-slate-500">${pct ? (price > Math.floor(regular * (100 - pct) / 100) ? '已是最低價（不低於回收價）' : '聖誕特價・今天限定') : `比昨天 ${chg > 0 ? '貴' : chg < 0 ? '便宜' : '一樣'}`}</div></div>
               ${t ? `<button onclick="buyShopCard('${id}')" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black">兌換</button>` : ''}
             </div>
           </div>`;
@@ -5507,7 +5534,7 @@ function doPost(e) {
       document.getElementById('shopPriceTable').innerHTML = CARD_DATABASE.map(c => {
         const p = shopConfig.prices[c.id], cur = shopBuyPrice(c.id), onSale = stock.includes(c.id);
         return `<tr class="${onSale ? 'bg-amber-500/5' : ''}">
-          <td class="py-2 px-3 font-bold text-slate-100 whitespace-nowrap"><span style="color:${c.color}"><i class="fa-solid ${c.icon} mr-1"></i></span>${escapeHtml(c.name)}${onSale ? '<span class="ml-1 text-[10px] px-1.5 rounded bg-amber-500 text-slate-950 font-black">今日上架</span>' : ''}</td>
+          <td class="py-2 px-3 font-bold text-slate-100 whitespace-nowrap"><span style="color:${c.color}"><i class="fa-solid ${c.icon} mr-1"></i></span>${escapeHtml(c.name)}${onSale ? '<span class="ml-1 text-[10px] px-1.5 rounded bg-amber-500 text-slate-950 font-black">今日上架</span>' : ''}${xmas ? `<span class="ml-1 text-[10px] px-1.5 rounded bg-rose-600 text-white font-black">🎄 -${xmasDiscountPct(c.id, today)}%</span>` : ''}</td>
           <td class="py-2 px-3 text-[11px] font-mono ${rarityCls[c.rarity] || ''}">${c.rarity}</td>
           <td class="py-2 px-3 text-right font-mono">${CARD_WEIGHTS[c.id] || 10}%</td>
           <td class="py-2 px-3 text-right font-mono text-emerald-300">${p.sell}</td>
