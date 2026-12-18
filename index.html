@@ -1716,7 +1716,7 @@
         category: '社交共生',
         rarity: 'EPIC',
         icon: 'fa-wine-bottle',
-        desc: '指定另一組隊伍為盟友，平分雙方隔日結算之總點數，榮辱與共！',
+        desc: '指定另一組隊伍為盟友，系統自動平分雙方當天結算總點數，榮辱與共！對方手上若有免死金牌，會自動擋下（兩張卡都用掉）。',
         color: '#8b5cf6'
       },
       {
@@ -1725,7 +1725,7 @@
         category: '狙擊卡',
         rarity: 'LEGENDARY',
         icon: 'fa-skull',
-        desc: '指定目前榜首隊伍，該隊隔日必須產出至少 1 場 Demo，否則立即扣除 4 點！',
+        desc: '自動鎖定目前榜首隊伍（自己以外），該隊在使用日必須產出至少 1 場 Demo，否則系統自動扣 4 點！對方手上若有免死金牌，會自動擋下（兩張卡都用掉）。',
         color: '#dc2626'
       },
       {
@@ -1743,7 +1743,7 @@
         category: '防護卡',
         rarity: 'EPIC',
         icon: 'fa-shield-halved',
-        desc: '被動抵擋任何突襲、扣分或強制換水手效果一次；預約在壞天氣日也能擋下天氣懲罰。若至賽事結束未使用直接兌換 +3 點！',
+        desc: '被動抵擋任何突襲、扣分、強制換水手或朗姆酒同盟效果一次；預約在壞天氣日也能擋下天氣懲罰。若至賽事結束未使用直接兌換 +3 點！',
         color: '#10b981'
       },
       {
@@ -2192,12 +2192,31 @@
         }
         if (c.status === 'scheduled') { c.status = 'used'; c.updatedAt = now; changed = true; }
       });
+      const plan = allyShieldPlan();
+      const today = localDateStr();
+      // 突襲卡若沒有對象：以當下榜首（自己以外）為目標
+      cardsInventory.filter(c => c.cardId === 'C3' && c.status === 'scheduled' && !c.targetTeamId && c.scheduledDate >= CARD_AUTO_SINCE).forEach(c => {
+        const tg = raidTargetFor(c.teamId); if (tg) { c.targetTeamId = tg; c.updatedAt = now; changed = true; }
+      });
+      cardsInventory.filter(c => (c.cardId === 'C2' || c.cardId === 'C3') && shieldableCard(c) && c.scheduledDate && c.scheduledDate <= today && c.status === 'scheduled').forEach(c => {
+        const p = plan[c.instanceId];
+        if (p && p.id && !p.settled) {
+          const sh = cardsInventory.find(x => x.instanceId === p.id);
+          if (sh && sh.status === 'held') Object.assign(sh, { status: 'used', scheduledDate: c.scheduledDate, consumedBy: c.instanceId, consumedOn: c.scheduledDate, updatedAt: now });
+        }
+        c.status = 'used'; c.updatedAt = now; changed = true;
+      });
       if (changed) {
         swapCache = {};
         settlingSwaps = true;
         setTimeout(() => { settlingSwaps = false; renderAll(); triggerCloudSave(); }, 0);
       }
       return changed;
+    }
+
+    function raidTargetFor(ownTeamId) {
+      const ranked = teams.filter(t => t.id !== ownTeamId).map(t => ({ id: t.id, s: getTeamStats(t.id).totalScore })).sort((a, b) => b.s - a.s);
+      return ranked.length ? ranked[0].id : null;
     }
 
     function renderAll() {
@@ -2292,12 +2311,99 @@
     const SWAP_POOL_NAMES = 'Yuto、DaiSuke、Vince、Viber';
     const isPoolSwap = c => !(c.targetTeamId && c.swapMemberKey); // 舊卡（已指定對象與隊員）照舊規則
 
+    // ===== 朗姆酒同盟 vs 免死金牌：被結盟的一方手上有金牌 → 自動擋下（兩張卡都用掉）=====
+    const ALLY_SHIELD_SINCE = '2026-12-18';
+    const CARD_AUTO_SINCE = '2026-12-19'; // 這天起：朗姆酒同盟、黑鬍子突襲由系統自動結算
+    const shieldableCard = c => (c.cardId === 'C2' && c.scheduledDate >= ALLY_SHIELD_SINCE) || (c.cardId === 'C3' && c.scheduledDate >= CARD_AUTO_SINCE);
+    let shieldPlanCache = { key: '', plan: null };
+    function heldShieldsOf(teamId, D, taken) {
+      return cardsInventory
+        .filter(x => x.cardId === 'C5' && x.teamId === teamId && x.status === 'held' && String(x.dateDrawn || '') <= D && !taken.has(x.instanceId))
+        .sort((a, b) => (String(a.dateDrawn || '') + a.instanceId).localeCompare(String(b.dateDrawn || '') + b.instanceId));
+    }
+    // 回傳 { 同盟卡ID: { id: 金牌ID 或 null, settled } }，只列出被擋下的
+    function allyShieldPlan() {
+      const key = localDateStr() + JSON.stringify(cardsInventory.filter(c => c.cardId === 'C2' || c.cardId === 'C3' || c.cardId === 'C5')
+        .map(c => [c.instanceId, c.teamId, c.status, c.scheduledDate, c.targetTeamId, c.dateDrawn, c.consumedBy]));
+      if (shieldPlanCache.key === key) return shieldPlanCache.plan;
+      const plan = {};
+      const taken = new Set(cardsInventory.filter(x => x.cardId === 'C5' && x.consumedBy).map(x => x.instanceId));
+      cardsInventory
+        .filter(c => shieldableCard(c) && c.targetTeamId && c.targetTeamId !== c.teamId && (c.status === 'scheduled' || c.status === 'used'))
+        .sort((a, b) => (a.scheduledDate + a.instanceId).localeCompare(b.scheduledDate + b.instanceId))
+        .forEach(c => {
+          const D = c.scheduledDate, tg = c.targetTeamId;
+          const linked = cardsInventory.find(x => x.cardId === 'C5' && x.teamId === tg && x.consumedBy === c.instanceId);
+          if (linked) { plan[c.instanceId] = { id: linked.instanceId, settled: true }; return; }
+          if (D > localDateStr()) {
+            // 還沒生效：先預留一張（只用來顯示「將被擋下」）
+            const h = heldShieldsOf(tg, D, taken)[0];
+            if (h) { taken.add(h.instanceId); plan[c.instanceId] = { id: h.instanceId, settled: false, pending: true }; }
+            return;
+          }
+          if (cardsInventory.some(x => x.cardId === 'C5' && x.teamId === tg && x.scheduledDate === D && !x.consumedBy && (x.status === 'scheduled' || x.status === 'used'))) {
+            plan[c.instanceId] = { id: null, settled: true }; return;
+          }
+          const h = heldShieldsOf(tg, D, taken)[0];
+          if (h) { taken.add(h.instanceId); plan[c.instanceId] = { id: h.instanceId, settled: false }; }
+        });
+      shieldPlanCache = { key, plan };
+      return plan;
+    }
+
+    // ===== 自動結算：黑鬍子突襲 → 朗姆酒同盟（12/19 起）=====
+    function raidAdjust(team, date, core) {
+      const plan = allyShieldPlan();
+      const raids = cardsInventory.filter(c => c.cardId === 'C3' && c.targetTeamId === team.id && c.scheduledDate === date &&
+        date >= CARD_AUTO_SINCE && (c.status === 'scheduled' || c.status === 'used'));
+      let delta = 0; const notes = [];
+      raids.forEach(c => {
+        const from = teams.find(t => t.id === c.teamId);
+        const fn = from ? from.name.replace(/\s*\(.*\)\s*$/, '') : '對手';
+        if (plan[c.instanceId]) { notes.push(`🛡️ 免死金牌擋下 ${fn} 的突襲`); return; }
+        const demos = core.members.reduce((s, r) => s + (r.metrics.demo || 0), 0);
+        if (!core.hasEntry && date >= localDateStr()) { notes.push(`🏴‍☠️ ${fn} 突襲中（等當天戰績登錄後判定）`); return; }
+        if (demos > 0) notes.push(`🏴‍☠️ ${fn} 突襲失敗（當天 Demo ${demos} 場）`);
+        else { delta -= 4; notes.push(`🏴‍☠️ 被 ${fn} 突襲成功 −4`); }
+      });
+      return { delta, note: notes.join('、') };
+    }
+    function preAllyDay(team, date) {
+      const core = computeTeamDayCore(team, date);
+      const r = raidAdjust(team, date, core);
+      return { core, raid: r, final: Math.round((core.final + r.delta) * 10) / 10 };
+    }
+    function allianceGroupOf(teamId, date) {
+      if (date < CARD_AUTO_SINCE) return null;
+      const plan = allyShieldPlan();
+      const links = cardsInventory.filter(c => c.cardId === 'C2' && c.scheduledDate === date && c.targetTeamId && c.targetTeamId !== c.teamId &&
+        (c.status === 'scheduled' || c.status === 'used') && !plan[c.instanceId] &&
+        teams.some(t => t.id === c.teamId) && teams.some(t => t.id === c.targetTeamId));
+      if (!links.length) return null;
+      const group = new Set([teamId]);
+      let grew = true;
+      while (grew) { grew = false; links.forEach(c => { if (group.has(c.teamId) !== group.has(c.targetTeamId)) { group.add(c.teamId); group.add(c.targetTeamId); grew = true; } }); }
+      return group.size > 1 ? [...group] : null;
+    }
+    function computeTeamDay(team, date) {
+      const own = preAllyDay(team, date);
+      const out = { ...own.core, final: own.final, raidDelta: own.raid.delta, raidNote: own.raid.note, allyNote: '', preAllyFinal: own.final };
+      const group = allianceGroupOf(team.id, date);
+      if (group) {
+        const parts = group.map(id => { const t = teams.find(x => x.id === id); return { t, f: id === team.id ? own.final : preAllyDay(t, date).final }; });
+        const avg = Math.round(parts.reduce((s, x) => s + x.f, 0) / parts.length * 10) / 10;
+        out.final = avg;
+        out.allyNote = '🍻 朗姆酒同盟 ' + parts.map(x => `${x.t.name.replace(/\s*\(.*\)\s*$/, '')} ${x.f}`).join(' + ') + ` → 各得 ${avg}`;
+      }
+      return out;
+    }
+
     function resolveSwaps() {
       const swapCards = cardsInventory
         .filter(c => c.cardId === 'C4' && c.scheduledDate && (isPoolSwap(c) || (c.targetTeamId && c.swapMemberKey)) && (c.status === 'scheduled' || c.status === 'used'))
         .sort((a, b) => (a.scheduledDate + a.instanceId).localeCompare(b.scheduledDate + b.instanceId));
       const key = localDateStr() + JSON.stringify(swapCards.map(c => [c.instanceId, c.teamId, c.scheduledDate, c.targetTeamId, c.swapMemberKey, c.status]))
-        + JSON.stringify(teams.map(t => [t.id, t.members])) + JSON.stringify(cardsInventory.filter(c => c.cardId === 'C5').map(c => [c.instanceId, c.teamId, c.scheduledDate, c.status, c.dateDrawn, c.consumedBy]));
+        + JSON.stringify(teams.map(t => [t.id, t.members])) + JSON.stringify(cardsInventory.filter(c => c.cardId === 'C5' || c.cardId === 'C2').map(c => [c.instanceId, c.teamId, c.scheduledDate, c.status, c.dateDrawn, c.consumedBy, c.targetTeamId]));
       if (swapCache.key === key) return swapCache.value;
 
       const moves = [];
@@ -2305,6 +2411,7 @@
       const today = localDateStr();
       // 免死金牌是「被動」防護：對方手上有沒用掉的金牌就會自動擋下並消耗一張
       const usedShields = new Set(cardsInventory.filter(x => x.cardId === 'C5' && x.consumedBy).map(x => x.instanceId));
+      Object.values(allyShieldPlan()).forEach(p => { if (p.id) usedShields.add(p.id); });
       const shieldFor = (teamId, D, swapId) => {
         const linked = cardsInventory.find(x => x.cardId === 'C5' && x.teamId === teamId && x.consumedBy === swapId);
         if (linked) return { id: linked.instanceId, settled: true };
@@ -2520,7 +2627,7 @@
     }
 
     // 一隊一天的完整結算：指標 × 同心協力 + 通時 − 遲到
-    function computeTeamDay(team, date) {
+    function computeTeamDayCore(team, date) {
       const dayLogs = scoreLogs.filter(l => l.date === date && l.teamId === team.id);
       const dayPens = penaltyLogs.filter(p => p.date === date && p.teamId === team.id);
       const wx = effectiveWeather(team, date);
@@ -2985,7 +3092,19 @@
       const today = localDateStr();
       if (c.cardId === 'C5' && c.consumedBy) {
         const sw = cardsInventory.find(x => x.instanceId === c.consumedBy);
-        return { tone: 'good', text: `🛡️ 自動擋下 ${sw ? tname(sw.teamId) : '對方'} 的換水手卡（金牌已用掉）` };
+        const what = sw && sw.cardId === 'C2' ? '朗姆酒同盟' : sw && sw.cardId === 'C3' ? '黑鬍子突襲' : '換水手卡';
+        return { tone: 'good', text: `🛡️ 自動擋下 ${sw ? tname(sw.teamId) : '對方'} 的${what}（金牌已用掉）` };
+      }
+      if (c.cardId === 'C2' && c.targetTeamId) {
+        const p = allyShieldPlan()[c.instanceId];
+        if (p) return p.pending
+          ? { tone: 'bad', text: `⏳ ${D} 生效：${tname(c.targetTeamId)} 手上有免死金牌，屆時會擋下這次結盟` }
+          : { tone: 'bad', text: `🛡️ 與 ${tname(c.targetTeamId)} 結盟失敗：被對方的免死金牌擋下（兩張卡都已用掉，不平分）` };
+      }
+      if (c.cardId === 'C3' && c.targetTeamId && D > today) {
+        const p = allyShieldPlan()[c.instanceId];
+        return p ? { tone: 'bad', text: `⏳ ${D} 突襲 ${tname(c.targetTeamId)}：對方手上有免死金牌，屆時會擋下` }
+                 : { tone: 'muted', text: `⏳ ${D} 突襲 ${tname(c.targetTeamId)}（當天 0 場 Demo 就扣 4 點）` };
       }
       if (c.cardId === 'C4') return { tone: 'info', text: swapInfoText(c) || '—' };
       if (c.cardId === 'C6') {
@@ -3005,10 +3124,20 @@
         case 'C2': {
           const ally = teams.find(t => t.id === c.targetTeamId);
           if (!ally || !day) return { tone: 'muted', text: `與 ${tname(c.targetTeamId)} 結盟` };
+          if (D >= CARD_AUTO_SINCE) return { tone: 'info', text: day.allyNote || `與 ${ally.name} 結盟` };
           const a = day.final, b = computeTeamDay(ally, D).final;
           return { tone: 'info', text: `與 ${ally.name} 結盟：${a} 點 + ${b} 點 → 各得 ${Math.round((a + b) / 2 * 10) / 10} 點（手動結算）` };
         }
         case 'C3': {
+          if (D >= CARD_AUTO_SINCE) {
+            const tg = teams.find(t => t.id === c.targetTeamId);
+            if (!tg) return { tone: 'muted', text: '突襲對象未定' };
+            if (allyShieldPlan()[c.instanceId]) return { tone: 'bad', text: `🛡️ 突襲 ${tg.name} 失敗：被對方的免死金牌擋下（兩張卡都已用掉）` };
+            const td = computeTeamDayCore(tg, D);
+            const n = td.members.reduce((s, r) => s + (r.metrics.demo || 0), 0);
+            return n > 0 ? { tone: 'muted', text: `突襲 ${tg.name}：對方當天 Demo ${n} 場 → 突襲失敗` }
+                         : { tone: 'good', text: `突襲 ${tg.name}：對方當天 0 場 Demo → 對方 −4 點（已自動扣除）` };
+          }
           const tg = teams.find(t => t.id === c.targetTeamId);
           if (!tg) return { tone: 'muted', text: `突襲 ${tname(c.targetTeamId)}` };
           const td = computeTeamDay(tg, D);
@@ -3143,7 +3272,7 @@
         tbody.insertAdjacentHTML('beforeend', `
           <tr class="hover:bg-slate-800/40 transition align-top">
             <td class="py-3 px-4 font-mono">${date}<div class="mt-1 flex flex-wrap gap-1">${weatherChip(day.weather)}${holidayChip(date)}</div></td>
-            <td class="py-3 px-4 font-bold text-slate-200">${escapeHtml(team.name)}${day.weatherNote ? `<div class="text-[10px] font-normal text-teal-300 mt-1">${day.weatherNote}</div>` : ''}${day.gambleNote ? `<div class="text-[10px] font-normal text-rose-300 mt-1">${day.gambleNote}</div>` : ''}</td>
+            <td class="py-3 px-4 font-bold text-slate-200">${escapeHtml(team.name)}${day.weatherNote ? `<div class="text-[10px] font-normal text-teal-300 mt-1">${day.weatherNote}</div>` : ''}${day.gambleNote ? `<div class="text-[10px] font-normal text-rose-300 mt-1">${day.gambleNote}</div>` : ''}${day.raidNote ? `<div class="text-[10px] font-normal text-rose-300 mt-1">${escapeHtml(day.raidNote)}</div>` : ''}${day.allyNote ? `<div class="text-[10px] font-normal text-amber-300 mt-1">${escapeHtml(day.allyNote)}</div>` : ''}</td>
             <td class="py-3 px-4 text-[11px] space-y-0.5">${memberLines}</td>
             <td class="py-3 px-4 text-center">
               ${day.combo
@@ -3267,7 +3396,7 @@
       document.getElementById('previewFinalPoints').innerHTML = `${day.final.toFixed(1)} <span class="text-xs font-normal">點</span>`;
       const info = document.getElementById('previewDrawInfo');
       const step = teamDrawStep(team, date);
-      const wtxt = (day.holiday ? `🏖️ 休假日 ×${HOLIDAY_MULT}　` : '') + (day.weather ? `${day.weather.icon} ${day.weather.name}（${day.weather.effect}）${day.weatherNote ? '｜' + day.weatherNote : ''}　` : '') + (day.gambleNote ? day.gambleNote + '　' : '');
+      const wtxt = (day.holiday ? `🏖️ 休假日 ×${HOLIDAY_MULT}　` : '') + (day.weather ? `${day.weather.icon} ${day.weather.name}（${day.weather.effect}）${day.weatherNote ? '｜' + day.weatherNote : ''}　` : '') + (day.gambleNote ? day.gambleNote + '　' : '') + (day.raidNote ? day.raidNote + '　' : '') + (day.allyNote ? day.allyNote + '　' : '');
       if (info) info.textContent = wtxt + (earned > 0 ? `🎁 當日可抽 ${earned} 張事件卡（${day.members.length} 人隊每 ${step} 點 1 張）` : (date < autoDrawSince ? '' : `再 ${(step - (day.final % step)).toFixed(1)} 點可抽卡（${day.members.length} 人隊每 ${step} 點 1 張）`));
     }
 
@@ -5944,7 +6073,8 @@ function doPost(e) {
               </div>
               <p class="text-[12px] text-slate-300 mt-1 leading-snug">${escapeHtml(def.desc)}</p>
               ${swapInfoText(c) ? `<p class="text-[11px] text-orange-200 mt-1 font-bold">${escapeHtml(swapInfoText(c))}</p>` : ''}
-              ${c.cardId === 'C5' && c.consumedBy ? `<p class="text-[11px] text-emerald-300 mt-1 font-bold">🛡️ ${c.consumedOn} 自動擋下換水手卡（已用掉）</p>` : ''}
+              ${c.cardId === 'C3' && c.targetTeamId && c.status !== 'held' ? `<p class="text-[11px] text-rose-300 mt-1 font-bold">🏴‍☠️ 突襲對象：${escapeHtml((teams.find(x => x.id === c.targetTeamId) || {}).name || '')}</p>` : ''}
+              ${c.cardId === 'C5' && c.consumedBy ? `<p class="text-[11px] text-emerald-300 mt-1 font-bold">🛡️ ${c.consumedOn} 自動擋下${({ C2: '朗姆酒同盟', C3: '黑鬍子突襲' })[(cardsInventory.find(x => x.instanceId === c.consumedBy) || {}).cardId] || '換水手卡'}（已用掉）</p>` : ''}
               ${c.cardId === 'C6' && c.diceRolledAt ? (() => { const d = gamblerDice(c); return `<p class="text-[12px] mt-1 font-black ${d.even ? 'text-emerald-300' : 'text-rose-300'}">🎲 ${diceFace(d.a)} ${diceFace(d.b)}　${d.a} + ${d.b} = ${d.sum}（${d.even ? '雙數' : '單數'}）→ ${c.scheduledDate} 整日結算 ×${d.mult}</p>`; })() : ''}
               <p class="text-[10px] text-slate-500 mt-1">抽於 ${c.dateDrawn}${c.sourceDate ? `（${c.sourceDate} 結算）` : c.source === 'shop' ? '（商店兌換）' : '（管理員發放）'}${target ? `｜對象：${escapeHtml(target.name)}` : ''}</p>
             </div>
@@ -6012,6 +6142,7 @@ function doPost(e) {
         targetTeamId = document.getElementById('cab_target_' + instanceId).value;
         if (!targetTeamId) { showToast(`請選擇${TARGET_CARDS[c.cardId]}`, 'error'); return; }
       }
+      if (c.cardId === 'C3') targetTeamId = raidTargetFor(t.id); // 黑鬍子突襲：自動鎖定目前榜首（自己以外）
       if (c.cardId === 'C4') {
         const mk = document.getElementById('cab_member_' + instanceId).value;
         if (!mk) { showToast('請選擇要派出的隊員', 'error'); return; }
@@ -6024,7 +6155,7 @@ function doPost(e) {
       renderCabin();
       const ok = await triggerCloudSave();
       renderCabin();
-      if (ok !== false) showToast(`📅 已預約 ${date} 使用【${cardDefOf(c.cardId).name}】`, 'success');
+      if (ok !== false) showToast(`📅 已預約 ${date} 使用【${cardDefOf(c.cardId).name}】` + (c.cardId === 'C3' && targetTeamId ? `，突襲對象：${(teams.find(x => x.id === targetTeamId) || {}).name || ''}` : ''), 'success');
     }
 
     const diceFace = n => '⚀⚁⚂⚃⚄⚅'[n - 1] || '';
