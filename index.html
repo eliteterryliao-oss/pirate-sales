@@ -465,9 +465,12 @@
               </h2>
               <p class="text-xs text-slate-400">即時計算個人與雙人戰隊總分、合體次數與生效中手牌</p>
             </div>
-            <span class="text-xs bg-slate-800 text-amber-300 px-3 py-1 rounded-full border border-amber-500/20 font-semibold" id="totalPointsSum">
-              全體總探索點：0
-            </span>
+            <div class="flex flex-col items-end gap-2">
+              <span class="text-xs bg-slate-800 text-amber-300 px-3 py-1 rounded-full border border-amber-500/20 font-semibold" id="totalPointsSum">
+                全體總探索點：0
+              </span>
+              <button type="button" onclick="playChampionFilm(true)" class="text-xs bg-amber-500 hover:bg-amber-400 text-slate-950 px-3 py-1 rounded-full font-black">🎬 冠軍短片</button>
+            </div>
           </div>
 
           <!-- Fleet List Table / Cards -->
@@ -2158,6 +2161,7 @@
       }
 
       await handleUrlLogin();
+      scheduleChampionFilm();
       checkTeamDrawPrompt(true);
 
       // 非管理員裝置每分鐘自動更新，讓船隊即時看到新分數與抽卡提示
@@ -6028,6 +6032,127 @@ function doPost(e) {
     function diceSvg(n, color) {
       const pos = { 1: [22, 22], 3: [78, 22], 4: [22, 50], 5: [50, 50], 6: [78, 50], 7: [22, 78], 9: [78, 78] };
       return `<svg viewBox="0 0 100 100" width="100%" height="100%"><rect x="4" y="4" width="92" height="92" rx="18" fill="#fff" stroke="${color}" stroke-width="5"/>${PIPS[n].map(p => `<circle cx="${pos[p][0]}" cy="${pos[p][1]}" r="9" fill="${n === 1 ? '#e11d48' : '#0f172a'}"/>`).join('')}</svg>`;
+    }
+
+    // ===== 每日冠軍短片（10 秒）=====
+    function yesterdayStr() { const t = new Date(); t.setDate(t.getDate() - 1); return localDateStr(t); }
+    function standingsAsOf(asOf) {
+      const tr = swapTransfers();
+      return teams.map(t => {
+        let total = 0;
+        teamActiveDates(t.id).filter(d => d <= asOf).forEach(d => { total += computeTeamDay(t, d).final; });
+        tr.forEach(x => { if (x.date <= asOf) { if (x.to === t.id) total += x.points; if (x.from === t.id) total -= x.points; } });
+        return { team: t, total: Math.round(total * 10) / 10 };
+      }).sort((a, b) => b.total - a.total);
+    }
+    function championInfo() {
+      const asOf = yesterdayStr();
+      const st = standingsAsOf(asOf);
+      if (!st.length || st[0].total <= 0) return null;
+      const champs = st.filter(x => x.total === st[0].total);
+      const second = st.find(x => x.total < st[0].total);
+      const lead = champs[0];
+      const day = computeTeamDay(lead.team, asOf);
+      let mvp = null;
+      if (day.hasEntry) day.members.forEach(r => { const v = r.points + r.callPts; if (!mvp || v > mvp.v) mvp = { name: r.member.name, v }; });
+      return { asOf, champs, lead, gap: second ? Math.round((lead.total - second.total) * 10) / 10 : null, secondName: second ? second.team.name : '',
+               dayFinal: day.hasEntry ? day.final : null, mvp: mvp && mvp.v > 0 ? mvp : null, members: activeMembers(lead.team).map(m => m.name) };
+    }
+    const CHAMP_SEEN_KEY = 'PQ_CHAMP_SEEN_V1';
+    function scheduleChampionFilm() {
+      let tries = 0;
+      const attempt = () => {
+        const info = championInfo();
+        if (!info) return;
+        let seen = '';
+        try { seen = localStorage.getItem(CHAMP_SEEN_KEY) || ''; } catch (e) {}
+        if (seen === info.asOf) return;
+        const busy = [...document.querySelectorAll('[id$="Modal"], #cabinIntro')].some(m => !m.classList.contains('hidden') && m.offsetParent !== null);
+        if (busy && ++tries < 20) { setTimeout(attempt, 3000); return; }
+        playChampionFilm(false);
+      };
+      setTimeout(attempt, 1200);
+    }
+
+    let champFilmTimers = [];
+    function closeChampionFilm() {
+      champFilmTimers.forEach(clearTimeout); champFilmTimers = [];
+      const ov = document.getElementById('champFilm');
+      if (ov) { ov.style.opacity = '0'; setTimeout(() => ov.remove(), 400); }
+    }
+    function playChampionFilm(manual) {
+      const info = championInfo();
+      if (!info) { if (manual) showToast('還沒有結算分數，暫時沒有冠軍', 'info'); return; }
+      try { localStorage.setItem(CHAMP_SEEN_KEY, info.asOf); } catch (e) {}
+      closeChampionFilm();
+      const t = info.lead.team;
+      const color = t.color || '#f59e0b';
+      const names = info.champs.map(c => escapeHtml(c.team.name.replace(/\s*\(.*\)\s*$/, ''))).join('、');
+      const sub = info.champs.length === 1 ? escapeHtml((t.name.match(/\((.*)\)/) || [])[1] || '') : '並列冠軍';
+      const md = info.asOf.slice(5).replace('-', '/');
+      const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const ov = document.createElement('div');
+      ov.id = 'champFilm';
+      ov.style.cssText = `position:fixed;inset:0;z-index:9998;overflow:hidden;cursor:pointer;transition:opacity .4s;font-family:inherit;
+        background-color:#020617;background-image:radial-gradient(ellipse at 50% 40%, ${color}66 0%, #0b1226 55%, #020617 100%);color:#fff`;
+      const confetti = reduce ? '' : Array.from({ length: 90 }, (_, i) => {
+        const c = ['#fbbf24', '#f59e0b', '#fde68a', color, '#ffffff', '#f472b6', '#60a5fa'][i % 7];
+        const left = Math.random() * 100, delay = 2 + Math.random() * 6, dur = 2.6 + Math.random() * 2.2, w = 6 + Math.random() * 7, rot = Math.random() * 360;
+        return `<i style="position:absolute;top:-24px;left:${left}%;width:${w}px;height:${w * 1.6}px;background:${c};opacity:.95;border-radius:2px;transform:rotate(${rot}deg);animation:pqConf ${dur}s linear ${delay}s infinite"></i>`;
+      }).join('');
+      ov.innerHTML = `
+        <style>
+          @keyframes pqRays { to { transform: translate(-50%,-50%) rotate(360deg) } }
+          @keyframes pqIn { from { opacity:0; transform: translateY(24px) scale(.96) } to { opacity:1; transform:none } }
+          @keyframes pqDrop { 0% { opacity:0; transform: translateY(-70vh) scale(.6) rotate(-20deg) } 65% { opacity:1; transform: translateY(12px) scale(1.12) rotate(6deg) } 100% { opacity:1; transform:none } }
+          @keyframes pqFlash { 0% { opacity:0 } 15% { opacity:.85 } 100% { opacity:0 } }
+          @keyframes pqConf { to { transform: translateY(115vh) rotate(720deg) } }
+          @keyframes pqGlow { 0%,100% { text-shadow: 0 0 18px ${color}, 0 0 42px #f59e0b88 } 50% { text-shadow: 0 0 30px ${color}, 0 0 70px #fbbf24 } }
+          @keyframes pqBar { from { width:0 } to { width:100% } }
+          @keyframes pqOut { to { opacity:0; transform: scale(1.04) } }
+          #champFilm .s { opacity:0; animation: pqIn .7s cubic-bezier(.2,.8,.2,1) forwards }
+        </style>
+        <div style="position:absolute;left:50%;top:42%;width:170vmax;height:170vmax;transform:translate(-50%,-50%);opacity:.22;
+          background:repeating-conic-gradient(from 0deg, ${color} 0deg 7deg, transparent 7deg 20deg);${reduce ? '' : 'animation:pqRays 18s linear infinite'}"></div>
+        <div style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;${reduce ? '' : 'animation:pqFlash 1s ease-out 1.6s'}"></div>
+        ${confetti}
+        <div id="champStage" style="position:relative;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:6px">
+          <div class="s" style="animation-delay:.2s;font-size:13px;letter-spacing:.35em;color:#fcd34d;font-weight:800">${md} 每日結算</div>
+          <div class="s" style="animation-delay:.6s;font-size:clamp(18px,4.5vw,28px);font-weight:900;color:#e2e8f0">目前的冠軍是……</div>
+          <div style="font-size:clamp(84px,22vw,150px);line-height:1;margin:10px 0 4px;opacity:0;${reduce ? 'opacity:1' : 'animation:pqDrop 1s cubic-bezier(.3,1.4,.5,1) 1.5s forwards'}">🏆</div>
+          <div class="s" style="animation-delay:2.7s;display:flex;align-items:center;gap:12px;justify-content:center;flex-wrap:wrap">
+            <span style="width:54px;height:54px;border-radius:16px;display:inline-flex;align-items:center;justify-content:center;font-size:26px;background:${color}33;border:2px solid ${color};color:${color}"><i class="fa-solid ${escapeHtml(t.icon || 'fa-ship')}"></i></span>
+            <span style="font-size:clamp(30px,8vw,58px);font-weight:900;background:linear-gradient(180deg,#fff7d6,#fbbf24 55%,#d97706);-webkit-background-clip:text;background-clip:text;color:transparent;${reduce ? '' : 'animation:pqGlow 2s ease-in-out 3.2s infinite'}">${names}</span>
+          </div>
+          <div class="s" style="animation-delay:3.1s;font-size:13px;color:#cbd5e1;font-weight:700">${sub}${info.members.length ? '　' + info.members.map(escapeHtml).join('・') : ''}</div>
+          <div class="s" style="animation-delay:3.6s;margin-top:10px;font-size:clamp(40px,11vw,76px);font-weight:900;font-family:ui-monospace,monospace;color:#fff">
+            <span id="champScore">0</span><span style="font-size:.4em;color:#fcd34d;margin-left:6px">點</span>
+          </div>
+          <div class="s" style="animation-delay:5.4s;font-size:clamp(14px,3.6vw,18px);font-weight:800;color:#6ee7b7">${info.gap === null ? '' : info.champs.length > 1 ? '同分並列第一！' : `領先第二名 ${escapeHtml(info.secondName.replace(/\s*\(.*\)\s*$/, ''))} ${info.gap} 點`}</div>
+          <div class="s" style="animation-delay:6.6s;margin-top:8px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
+            ${info.dayFinal !== null ? `<span style="padding:6px 14px;border-radius:999px;background:#ffffff14;border:1px solid #ffffff33;font-size:13px;font-weight:800">${md} 單日 ${info.dayFinal} 點</span>` : ''}
+            ${info.mvp ? `<span style="padding:6px 14px;border-radius:999px;background:${color}33;border:1px solid ${color};font-size:13px;font-weight:800">⭐ 昨日 MVP ${escapeHtml(info.mvp.name)}（${Math.round(info.mvp.v * 10) / 10} 點）</span>` : ''}
+          </div>
+          <div class="s" style="animation-delay:7.6s;margin-top:14px;font-size:clamp(16px,4vw,22px);font-weight:900;color:#fde68a">繼續保持，全速前進！⚓</div>
+        </div>
+        <button type="button" onclick="event.stopPropagation();closeChampionFilm()" style="position:absolute;top:14px;right:14px;padding:6px 12px;border-radius:999px;background:#0f172acc;border:1px solid #475569;color:#e2e8f0;font-size:12px;font-weight:700">略過 ✕</button>
+        <div style="position:absolute;left:0;bottom:0;height:4px;background:linear-gradient(90deg,${color},#fbbf24);animation:pqBar 10s linear forwards"></div>`;
+      ov.addEventListener('click', closeChampionFilm);
+      document.body.appendChild(ov);
+      // 分數跳動
+      const el = ov.querySelector('#champScore');
+      const target = info.lead.total;
+      const start = performance.now() + (reduce ? 0 : 3600), dur = reduce ? 1 : 1700;
+      const tick = now => {
+        if (!document.getElementById('champFilm')) return;
+        const k = Math.min(1, Math.max(0, (now - start) / dur));
+        const e = 1 - Math.pow(1 - k, 3);
+        el.textContent = (Math.round(target * e * 10) / 10).toFixed(1);
+        if (k < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      champFilmTimers.push(setTimeout(() => { const st = ov.querySelector('#champStage'); if (st) st.style.animation = 'pqOut .6s ease-in forwards'; }, 9400));
+      champFilmTimers.push(setTimeout(closeChampionFilm, 10000));
     }
 
     // 換水手：使用後隔天生效，自家池中隊員與隨機艦隊的池中隊員互換
