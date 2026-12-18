@@ -283,8 +283,25 @@
     .marquee-track { display: inline-block; padding-left: 100%; animation: marqueeScroll var(--marquee-duration, 20s) linear infinite; }
     .marquee-viewport:hover .marquee-track { animation-play-state: paused; }
     @keyframes marqueeScroll { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+    /* 醒目版跑馬燈 */
+    .mq-bar { position: relative; overflow: hidden; color: #1c0a00;
+      background: linear-gradient(90deg, #f59e0b, #fbbf24, #fb923c, #fbbf24, #f59e0b); background-size: 300% 100%;
+      animation: mqBg 8s linear infinite; border-bottom: 2px solid #fde68a; box-shadow: 0 4px 18px rgba(245, 158, 11, .45); }
+    .mq-bar::after { content: ''; position: absolute; top: 0; bottom: 0; width: 120px; left: -160px; pointer-events: none;
+      background: linear-gradient(100deg, transparent, rgba(255,255,255,.65), transparent); animation: mqShine 4.5s ease-in-out infinite; }
+    @keyframes mqBg { to { background-position: 300% 0; } }
+    @keyframes mqShine { 0% { left: -160px; } 60%, 100% { left: 110%; } }
+    .mq-badge { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; padding: 3px 10px 3px 8px; border-radius: 999px;
+      background: #b91c1c; color: #fff; font-weight: 900; font-size: 13px; letter-spacing: .05em; box-shadow: 0 0 0 2px #fde68a, 0 2px 8px rgba(0,0,0,.35); }
+    .mq-dot { width: 8px; height: 8px; border-radius: 50%; background: #fde047; animation: mqPulse 1.1s ease-in-out infinite; }
+    @keyframes mqPulse { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(253,224,71,.9); } 50% { transform: scale(1.25); box-shadow: 0 0 0 6px rgba(253,224,71,0); } }
+    .mq-bar .marquee-viewport { -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); }
+    .mq-text { font-weight: 900; font-size: 18px; letter-spacing: .02em; text-shadow: 0 1px 0 rgba(255,255,255,.55); }
+    @media (min-width: 640px) { .mq-text { font-size: 22px; } }
+    .mq-sep { display: inline-block; margin: 0 2.2rem; color: #b91c1c; }
     @media (prefers-reduced-motion: reduce) {
       .marquee-track { animation: none; padding-left: 0; white-space: normal; }
+      .mq-bar, .mq-bar::after, .mq-dot { animation: none; }
     }
   </style>
 </head>
@@ -293,11 +310,11 @@
   <!-- TOP NAVIGATION HEADER -->
   <header class="sticky top-0 z-40 bg-ocean-900/90 backdrop-blur-md border-b border-amber-600/30 shadow-xl">
     <!-- 跑馬燈公告 -->
-    <div id="marqueeBar" class="hidden bg-gradient-to-r from-amber-600 via-amber-500 to-amber-600 text-slate-950 text-xs sm:text-sm font-bold border-b border-amber-300/60">
-      <div class="max-w-7xl mx-auto flex items-center gap-2 px-3 sm:px-6 py-1.5">
-        <i class="fa-solid fa-bullhorn shrink-0"></i>
+    <div id="marqueeBar" class="hidden mq-bar">
+      <div class="max-w-7xl mx-auto flex items-center gap-3 px-3 sm:px-6 py-2.5">
+        <span class="mq-badge"><span class="mq-dot"></span>📢 最新公告</span>
         <div class="marquee-viewport flex-1">
-          <div id="marqueeTrack" class="marquee-track"></div>
+          <div id="marqueeTrack" class="marquee-track mq-text"></div>
         </div>
         <button onclick="openMarqueeModal()" class="admin-only shrink-0 px-2 py-0.5 rounded-md bg-slate-950/20 hover:bg-slate-950/30 text-[11px]" title="編輯跑馬燈">
           <i class="fa-solid fa-pen"></i>
@@ -1785,6 +1802,37 @@
       }
     ];
 
+    // 聖誕隱藏卡：12/19～12/31 每日抽卡、商店都有機會出現；12/25 全部上架，另有神秘禮盒
+    const HIDDEN_CARDS = [
+      {
+        id: 'C10',
+        name: '麋鹿雪橇衝刺',
+        category: '🎄 聖誕隱藏卡',
+        rarity: 'XMAS',
+        icon: 'fa-snowflake',
+        desc: '依「使用日前一天」的名次給好處：第 1 名 +6 金幣＋當天自動擋下一張別隊對你用的卡，50% 機率當天結算 ×1.2；第 2 名 +4 金幣，70% 機率當天結算 ×1.3；第 3 名以後當天結算必定 ×1.5！',
+        color: '#ef4444',
+        hidden: true
+      },
+      {
+        id: 'C11',
+        name: 'ONE PIECE 藏寶圖',
+        category: '🎄 聖誕隱藏卡',
+        rarity: 'XMAS',
+        icon: 'fa-map',
+        desc: '使用日當天 3 個寶藏都能挑戰，只拿最高的一份：全隊 Demo 3 場以上 → 15 金幣；全隊有人成交 → 18 金幣；觸發同心協力 → 12 金幣。',
+        color: '#eab308',
+        hidden: true
+      }
+    ];
+    const ALL_CARDS = [...CARD_DATABASE, ...HIDDEN_CARDS];
+    // 隱藏卡出現期間：12/19～12/31，每日抽卡與商店都有機會出現
+    const HIDDEN_FROM = '2026-12-19', HIDDEN_TO = '2026-12-31';
+    const HIDDEN_WEIGHTS = { C10: 5, C11: 5 };
+    const hiddenActive = date => String(date) >= HIDDEN_FROM && String(date) <= HIDDEN_TO;
+    const cardWeight = id => HIDDEN_WEIGHTS[id] || CARD_WEIGHTS[id] || 10;
+    const cardPoolOn = date => hiddenActive(date) ? ALL_CARDS : CARD_DATABASE;
+
     // 抽卡機率（權重，合計 100）
     const CARD_WEIGHTS = { C1: 14, C2: 10, C3: 6, C4: 8, C5: 10, C6: 8, C7: 16, C8: 12, C9: 16 };
 
@@ -1816,7 +1864,8 @@
     // ===== 航海商店 =====
     const SHOP_DEFAULT_PRICES = {
       C9: { sell: 1, buy: 2 }, C7: { sell: 1, buy: 2 }, C1: { sell: 2, buy: 3 }, C8: { sell: 2, buy: 3 },
-      C5: { sell: 2, buy: 4 }, C2: { sell: 3, buy: 4 }, C6: { sell: 3, buy: 5 }, C4: { sell: 3, buy: 6 }, C3: { sell: 4, buy: 7 }
+      C5: { sell: 2, buy: 4 }, C2: { sell: 3, buy: 4 }, C6: { sell: 3, buy: 5 }, C4: { sell: 3, buy: 6 }, C3: { sell: 4, buy: 7 },
+      C10: { sell: 2, buy: 4 }, C11: { sell: 2, buy: 4 }
     };
     let shopConfig = null;   // { prices: {C1:{sell,buy}}, slots, dailyLimit, priceStep }
     let coinLedger = [];     // 金幣帳本 { id, teamId, date, type: sell|buy|grant, amount, cardId, instanceId, note, at }
@@ -1885,7 +1934,7 @@
       if (!Array.isArray(holidays)) holidays = [...DEFAULT_HOLIDAYS];
       if (!shopConfig || typeof shopConfig !== 'object') shopConfig = {};
       shopConfig.prices = shopConfig.prices || {};
-      CARD_DATABASE.forEach(c => { if (!shopConfig.prices[c.id]) shopConfig.prices[c.id] = { ...(SHOP_DEFAULT_PRICES[c.id] || { sell: 2, buy: 4 }) }; });
+      ALL_CARDS.forEach(c => { if (!shopConfig.prices[c.id]) shopConfig.prices[c.id] = { ...(SHOP_DEFAULT_PRICES[c.id] || { sell: 2, buy: 4 }) }; });
       if (!(shopConfig.slots > 0)) shopConfig.slots = 4;
       if (!(shopConfig.dailyLimit > 0)) shopConfig.dailyLimit = 1;
       if (!(shopConfig.priceStep >= 0)) shopConfig.priceStep = 1;
@@ -2184,16 +2233,25 @@
       if (settlingSwaps || !(isAdmin() || currentTeam())) return false;
       const now = new Date().toISOString();
       let changed = false;
+      const todayS = localDateStr();
+      // 雪橇卡：使用日到了 → 依前一天的累積名次定名次
+      cardsInventory.filter(c => c.cardId === 'C10' && c.status === 'scheduled' && c.scheduledDate && c.scheduledDate <= todayS && !c.sledRank).forEach(c => {
+        const prev = new Date(c.scheduledDate + 'T12:00:00'); prev.setDate(prev.getDate() - 1);
+        const st = standingsAsOf(localDateStr(prev));
+        const idx = st.findIndex(x => x.team.id === c.teamId);
+        if (idx >= 0) { c.sledRank = idx + 1; c.updatedAt = now; changed = true; swapCache = {}; }
+      });
+      const markShield = (p, attackerId, date) => {
+        if (!p || !p.id || p.settled) return;
+        const sh = cardsInventory.find(x => x.instanceId === p.id);
+        if (!sh) return;
+        if (p.sled) { if (!sh.sledBlocked) { sh.sledBlocked = attackerId; sh.updatedAt = now; changed = true; } }
+        else if (sh.status === 'held') { Object.assign(sh, { status: 'used', scheduledDate: date, consumedBy: attackerId, consumedOn: date, updatedAt: now }); changed = true; }
+      };
       resolveSwaps().results.forEach(r => {
         if (r.status === 'pending') return;
         const c = r.card;
-        if (r.status === 'blocked' && r.shield && r.shield.id && !r.shield.settled) {
-          const sh = cardsInventory.find(x => x.instanceId === r.shield.id);
-          if (sh && sh.status === 'held') {
-            Object.assign(sh, { status: 'used', scheduledDate: r.date, consumedBy: c.instanceId, consumedOn: r.date, updatedAt: now });
-            changed = true;
-          }
-        }
+        if (r.status === 'blocked' && r.shield) markShield(r.shield, c.instanceId, r.date);
         if (c.status === 'scheduled') { c.status = 'used'; c.updatedAt = now; changed = true; }
       });
       const plan = allyShieldPlan();
@@ -2203,13 +2261,11 @@
         const tg = raidTargetFor(c.teamId); if (tg) { c.targetTeamId = tg; c.updatedAt = now; changed = true; }
       });
       cardsInventory.filter(c => (c.cardId === 'C2' || c.cardId === 'C3') && shieldableCard(c) && c.scheduledDate && c.scheduledDate <= today && c.status === 'scheduled').forEach(c => {
-        const p = plan[c.instanceId];
-        if (p && p.id && !p.settled) {
-          const sh = cardsInventory.find(x => x.instanceId === p.id);
-          if (sh && sh.status === 'held') Object.assign(sh, { status: 'used', scheduledDate: c.scheduledDate, consumedBy: c.instanceId, consumedOn: c.scheduledDate, updatedAt: now });
-        }
+        markShield(plan[c.instanceId], c.instanceId, c.scheduledDate);
         c.status = 'used'; c.updatedAt = now; changed = true;
       });
+      // 隱藏卡：使用日過了就標記為已使用
+      cardsInventory.filter(c => (c.cardId === 'C10' ? c.sledRank : c.cardId === 'C11') && c.status === 'scheduled' && c.scheduledDate && c.scheduledDate < todayS).forEach(c => { c.status = 'used'; c.updatedAt = now; changed = true; });
       if (changed) {
         swapCache = {};
         settlingSwaps = true;
@@ -2315,6 +2371,57 @@
     const SWAP_POOL_NAMES = 'Yuto、DaiSuke、Vince、Viber';
     const isPoolSwap = c => !(c.targetTeamId && c.swapMemberKey); // 舊卡（已指定對象與隊員）照舊規則
 
+    // ===== 聖誕隱藏卡 =====
+    // 麋鹿雪橇：名次在使用日當天（依前一天的累積總分）由管理員／船隊裝置結算後記在卡上（sledRank）
+    const sledRoll = c => seededRandom('pq-sled-v1:' + c.instanceId)();
+    function sledEffect(c) {
+      const r = c.sledRank;
+      if (!r) return null;
+      if (r === 1) { const win = sledRoll(c) < 0.5; return { rank: 1, coins: 6, shield: true, win, mult: win ? 1.2 : 1 }; }
+      if (r === 2) { const win = sledRoll(c) < 0.7; return { rank: 2, coins: 4, shield: false, win, mult: win ? 1.3 : 1 }; }
+      return { rank: r, coins: 0, shield: false, win: true, mult: 1.5 };
+    }
+    function sledOn(teamId, date) {
+      const list = cardsInventory.filter(c => c.cardId === 'C10' && c.teamId === teamId && c.scheduledDate === date && (c.status === 'scheduled' || c.status === 'used') && c.sledRank);
+      let mult = 1; const notes = [];
+      list.forEach(c => { const e = sledEffect(c); mult *= e.mult; notes.push(`🦌 雪橇衝刺（第 ${e.rank} 名）${e.mult > 1 ? '×' + e.mult : '加倍沒中'}`); });
+      return { mult, note: notes.join('、') };
+    }
+    // 藏寶圖：當天三個寶藏取最高
+    function treasureResult(c) {
+      const team = teams.find(t => t.id === c.teamId);
+      if (!team || !c.scheduledDate) return null;
+      const day = computeTeamDayCore(team, c.scheduledDate);
+      const demos = day.members.reduce((s, r) => s + (r.metrics.demo || 0), 0);
+      const deals = day.members.reduce((s, r) => s + (r.metrics.deal || 0), 0);
+      const done = [];
+      if (deals >= 1) done.push({ name: '💎 傳說寶箱（有人成交）', coins: 18 });
+      if (demos >= 3) done.push({ name: '🗺️ 黃金航線（Demo 3 場以上）', coins: 15 });
+      if (day.combo) done.push({ name: '⚓ 同舟共濟（同心協力）', coins: 12 });
+      return { hasEntry: day.hasEntry, demos, deals, combo: !!day.combo, best: done[0] || null };
+    }
+    // 卡片帶來的金幣（即時計算，戰績修改後會自動更新）
+    function cardCoinRewards(teamId) {
+      const today = localDateStr();
+      let sum = 0;
+      cardsInventory.forEach(c => {
+        if (c.teamId !== teamId || !(c.status === 'scheduled' || c.status === 'used') || !c.scheduledDate || c.scheduledDate > today) return;
+        if (coinEpoch && String(c.scheduledDate) < String(coinEpoch).slice(0, 10)) return;
+        if (c.cardId === 'C10') { const e = sledEffect(c); if (e) sum += e.coins; }
+        if (c.cardId === 'C11') { const r = treasureResult(c); if (r && r.best) sum += r.best.coins; }
+      });
+      return sum;
+    }
+    function sledShieldFor(teamId, D, attackerId, taken) {
+      const linked = cardsInventory.find(x => x.cardId === 'C10' && x.teamId === teamId && x.sledBlocked === attackerId);
+      if (linked) return { id: linked.instanceId, settled: true, sled: true };
+      const s = cardsInventory.find(x => x.cardId === 'C10' && x.teamId === teamId && x.scheduledDate === D && x.sledRank === 1 &&
+        !x.sledBlocked && !taken.has(x.instanceId) && (x.status === 'scheduled' || x.status === 'used'));
+      if (s) { taken.add(s.instanceId); return { id: s.instanceId, settled: false, sled: true }; }
+      return null;
+    }
+    const shieldLabel = p => p && p.sled ? '雪橇護盾' : '免死金牌';
+
     // ===== 朗姆酒同盟 vs 免死金牌：被結盟的一方手上有金牌 → 自動擋下（兩張卡都用掉）=====
     const ALLY_SHIELD_SINCE = '2026-12-18';
     const CARD_AUTO_SINCE = '2026-12-19'; // 這天起：朗姆酒同盟、黑鬍子突襲由系統自動結算
@@ -2327,8 +2434,8 @@
     }
     // 回傳 { 同盟卡ID: { id: 金牌ID 或 null, settled } }，只列出被擋下的
     function allyShieldPlan() {
-      const key = localDateStr() + JSON.stringify(cardsInventory.filter(c => c.cardId === 'C2' || c.cardId === 'C3' || c.cardId === 'C5')
-        .map(c => [c.instanceId, c.teamId, c.status, c.scheduledDate, c.targetTeamId, c.dateDrawn, c.consumedBy]));
+      const key = localDateStr() + JSON.stringify(cardsInventory.filter(c => ['C2', 'C3', 'C5', 'C10'].includes(c.cardId))
+        .map(c => [c.instanceId, c.teamId, c.status, c.scheduledDate, c.targetTeamId, c.dateDrawn, c.consumedBy, c.sledRank, c.sledBlocked]));
       if (shieldPlanCache.key === key) return shieldPlanCache.plan;
       const plan = {};
       const taken = new Set(cardsInventory.filter(x => x.cardId === 'C5' && x.consumedBy).map(x => x.instanceId));
@@ -2339,6 +2446,8 @@
           const D = c.scheduledDate, tg = c.targetTeamId;
           const linked = cardsInventory.find(x => x.cardId === 'C5' && x.teamId === tg && x.consumedBy === c.instanceId);
           if (linked) { plan[c.instanceId] = { id: linked.instanceId, settled: true }; return; }
+          const sl = sledShieldFor(tg, D, c.instanceId, taken);
+          if (sl) { plan[c.instanceId] = sl; return; }
           if (D > localDateStr()) {
             // 還沒生效：先預留一張（只用來顯示「將被擋下」）
             const h = heldShieldsOf(tg, D, taken)[0];
@@ -2364,7 +2473,7 @@
       raids.forEach(c => {
         const from = teams.find(t => t.id === c.teamId);
         const fn = from ? from.name.replace(/\s*\(.*\)\s*$/, '') : '對手';
-        if (plan[c.instanceId]) { notes.push(`🛡️ 免死金牌擋下 ${fn} 的突襲`); return; }
+        if (plan[c.instanceId]) { notes.push(`🛡️ ${shieldLabel(plan[c.instanceId])}擋下 ${fn} 的突襲`); return; }
         const demos = core.members.reduce((s, r) => s + (r.metrics.demo || 0), 0);
         if (!core.hasEntry && date >= localDateStr()) { notes.push(`🏴‍☠️ ${fn} 突襲中（等當天戰績登錄後判定）`); return; }
         if (demos > 0) notes.push(`🏴‍☠️ ${fn} 突襲失敗（當天 Demo ${demos} 場）`);
@@ -2407,7 +2516,7 @@
         .filter(c => c.cardId === 'C4' && c.scheduledDate && (isPoolSwap(c) || (c.targetTeamId && c.swapMemberKey)) && (c.status === 'scheduled' || c.status === 'used'))
         .sort((a, b) => (a.scheduledDate + a.instanceId).localeCompare(b.scheduledDate + b.instanceId));
       const key = localDateStr() + JSON.stringify(swapCards.map(c => [c.instanceId, c.teamId, c.scheduledDate, c.targetTeamId, c.swapMemberKey, c.status]))
-        + JSON.stringify(teams.map(t => [t.id, t.members])) + JSON.stringify(cardsInventory.filter(c => c.cardId === 'C5' || c.cardId === 'C2').map(c => [c.instanceId, c.teamId, c.scheduledDate, c.status, c.dateDrawn, c.consumedBy, c.targetTeamId]));
+        + JSON.stringify(teams.map(t => [t.id, t.members])) + JSON.stringify(cardsInventory.filter(c => ['C2', 'C3', 'C5', 'C10'].includes(c.cardId)).map(c => [c.instanceId, c.teamId, c.scheduledDate, c.status, c.dateDrawn, c.consumedBy, c.targetTeamId, c.sledRank, c.sledBlocked]));
       if (swapCache.key === key) return swapCache.value;
 
       const moves = [];
@@ -2416,9 +2525,12 @@
       // 免死金牌是「被動」防護：對方手上有沒用掉的金牌就會自動擋下並消耗一張
       const usedShields = new Set(cardsInventory.filter(x => x.cardId === 'C5' && x.consumedBy).map(x => x.instanceId));
       Object.values(allyShieldPlan()).forEach(p => { if (p.id) usedShields.add(p.id); });
+      const usedSled = new Set(Object.values(allyShieldPlan()).filter(p => p.sled).map(p => p.id));
       const shieldFor = (teamId, D, swapId) => {
         const linked = cardsInventory.find(x => x.cardId === 'C5' && x.teamId === teamId && x.consumedBy === swapId);
         if (linked) return { id: linked.instanceId, settled: true };
+        const sl = sledShieldFor(teamId, D, swapId, usedSled);
+        if (sl) return sl;
         if (cardsInventory.some(x => x.cardId === 'C5' && x.teamId === teamId && x.scheduledDate === D && !x.consumedBy &&
           (x.status === 'scheduled' || x.status === 'used'))) return { id: null, settled: true };
         const held = cardsInventory
@@ -2698,9 +2810,10 @@
       };
       const penalty = dayPens.reduce((s, p) => s + (Number(p.points) || 0), 0) * (eff.lateMult || 1);
       const gamble = gamblerOn(team.id, date);
-      const final = Math.round((boosted + callTotal - penalty) * gamble.mult * 10) / 10;
+      const sled = sledOn(team.id, date);
+      const final = Math.round((boosted + callTotal - penalty) * gamble.mult * sled.mult * 10) / 10;
       return { team, date, members, base, combo, boosted, callTotal, penalty, final, hasEntry: dayLogs.length > 0, logs: dayLogs,
-               weather: wx.w, weatherEff: wx.eff, weatherNote: wx.note, holiday, callSummary, gambleMult: gamble.mult, gambleNote: gamble.note };
+               weather: wx.w, weatherEff: wx.eff, weatherNote: wx.note, holiday, callSummary, gambleMult: gamble.mult, gambleNote: [gamble.note, sled.note].filter(Boolean).join('　') };
     }
 
     // 週日（0）、週一（1）為通時休息日：通時不列入計分
@@ -2770,11 +2883,21 @@
       return pendingDrawList(teamId).reduce((s, x) => s + x.n, 0);
     }
 
+    function drawBias(teamId) {
+      const ranked = teams.map(t => ({ id: t.id, s: getTeamStats(t.id).totalScore })).sort((a, b) => b.s - a.s);
+      const n = ranked.length, i = ranked.findIndex(x => x.id === teamId);
+      if (n < 2 || i < 0) return 1;
+      return 0.5 + 1.5 * i / (n - 1);
+    }
+
     function createDrawnCard(teamId, sourceDate) {
       const k = sourceDate ? drawsUsed(teamId, sourceDate) + 1 : 0;
-      const total = CARD_DATABASE.reduce((s, c) => s + (CARD_WEIGHTS[c.id] || 10), 0);
+      const pool = cardPoolOn(localDateStr());
+      const bw = drawBias(teamId);
+      const w = c => cardWeight(c.id) * (c.hidden ? bw : 1);
+      const total = pool.reduce((s, c) => s + w(c), 0);
       let roll = Math.random() * total;
-      const card = CARD_DATABASE.find(c => (roll -= (CARD_WEIGHTS[c.id] || 10)) < 0) || CARD_DATABASE[0];
+      const card = pool.find(c => (roll -= w(c)) < 0) || pool[0];
       const inst = {
         instanceId: sourceDate ? `auto-${teamId}-${sourceDate}-${k}` : 'inst-' + Date.now(),
         cardId: card.id,
@@ -2792,7 +2915,7 @@
     }
 
     function cardDefOf(cardId) {
-      return CARD_DATABASE.find(c => c.id === cardId) || { name: '神祕卡', icon: 'fa-question', desc: '', color: '#f59e0b', category: '', rarity: '' };
+      return ALL_CARDS.find(c => c.id === cardId) || { name: '神祕卡', icon: 'fa-question', desc: '', color: '#f59e0b', category: '', rarity: '' };
     }
 
     function tomorrowStr() {
@@ -2822,7 +2945,7 @@
         const r = resolveSwaps().results.find(x => x.card.instanceId === c.instanceId);
         if (!r || r.status === 'pending') return `🔄 ${c.scheduledDate} 當天隨機抽出交換的艦隊（${SWAP_POOL_NAMES} 之間互換）`;
         const tgt = teams.find(t => t.id === r.to);
-        if (r.status === 'blocked') return `🛡️ 抽中 ${tgt ? tgt.name : '對方'}，但被對方的免死金牌擋下`;
+        if (r.status === 'blocked') return `🛡️ 抽中 ${tgt ? tgt.name : '對方'}，但被對方的${shieldLabel(r.shield)}擋下`;
         if (r.status === 'invalid') return '⚠️ 換水手未生效（當天找不到可交換的隊員）';
         const tr = swapTransfers().filter(t => t.card === c.instanceId);
         const tx = tr.find(t => t.gkey === r.x), ty = tr.find(t => t.gkey === r.y);
@@ -3103,7 +3226,7 @@
         const p = allyShieldPlan()[c.instanceId];
         if (p) return p.pending
           ? { tone: 'bad', text: `⏳ ${D} 生效：${tname(c.targetTeamId)} 手上有免死金牌，屆時會擋下這次結盟` }
-          : { tone: 'bad', text: `🛡️ 與 ${tname(c.targetTeamId)} 結盟失敗：被對方的免死金牌擋下（兩張卡都已用掉，不平分）` };
+          : { tone: 'bad', text: `🛡️ 與 ${tname(c.targetTeamId)} 結盟失敗：被對方的${shieldLabel(p)}擋下（不平分）` };
       }
       if (c.cardId === 'C3' && c.targetTeamId && D > today) {
         const p = allyShieldPlan()[c.instanceId];
@@ -3111,6 +3234,25 @@
                  : { tone: 'muted', text: `⏳ ${D} 突襲 ${tname(c.targetTeamId)}（當天 0 場 Demo 就扣 4 點）` };
       }
       if (c.cardId === 'C4') return { tone: 'info', text: swapInfoText(c) || '—' };
+      if (c.cardId === 'C10') {
+        if (D > today || !c.sledRank) return { tone: 'muted', text: `⏳ ${D} 生效（依前一天名次決定效果）` };
+        const e = sledEffect(c);
+        const parts = [`🦌 前一天第 ${e.rank} 名`];
+        if (e.coins) parts.push(`+${e.coins} 金幣`);
+        if (e.shield) {
+          const by = c.sledBlocked && cardsInventory.find(x => x.instanceId === c.sledBlocked);
+          parts.push(by ? `護盾擋下 ${tname(by.teamId)} 的${cardDefOf(by.cardId).name}` : '當天護盾待命');
+        }
+        parts.push(e.rank <= 2 ? (e.win ? `幸運判定成功 → 當天結算 ×${e.mult}` : '幸運判定沒中（不加倍）') : `當天結算 ×${e.mult}`);
+        return { tone: e.win || e.coins ? 'good' : 'muted', text: parts.join('，') };
+      }
+      if (c.cardId === 'C11') {
+        if (D > today) return { tone: 'muted', text: `⏳ ${D} 挑戰寶藏（成交 18／Demo≥3 15／同心協力 12，取最高）` };
+        const r = treasureResult(c);
+        if (!r || !r.hasEntry) return { tone: 'muted', text: '🏴‍☠️ 尋寶中（等當天戰績登錄後判定）' };
+        return r.best ? { tone: 'good', text: `🏴‍☠️ 挖到 ${r.best.name} → +${r.best.coins} 金幣` }
+                      : { tone: 'bad', text: `🏴‍☠️ 沒挖到寶藏（Demo ${r.demos} 場、成交 ${r.deals} 筆、${r.combo ? '有' : '沒有'}同心協力）` };
+      }
       if (c.cardId === 'C6') {
         const d = gamblerDice(c);
         const head = `🎲 ${d.a} + ${d.b} = ${d.sum}（${d.even ? '雙數' : '單數'}）→ 整日結算 ×${d.mult}`;
@@ -3136,7 +3278,7 @@
           if (D >= CARD_AUTO_SINCE) {
             const tg = teams.find(t => t.id === c.targetTeamId);
             if (!tg) return { tone: 'muted', text: '突襲對象未定' };
-            if (allyShieldPlan()[c.instanceId]) return { tone: 'bad', text: `🛡️ 突襲 ${tg.name} 失敗：被對方的免死金牌擋下（兩張卡都已用掉）` };
+            if (allyShieldPlan()[c.instanceId]) return { tone: 'bad', text: `🛡️ 突襲 ${tg.name} 失敗：被對方的${shieldLabel(allyShieldPlan()[c.instanceId])}擋下` };
             const td = computeTeamDayCore(tg, D);
             const n = td.members.reduce((s, r) => s + (r.metrics.demo || 0), 0);
             return n > 0 ? { tone: 'muted', text: `突襲 ${tg.name}：對方當天 Demo ${n} 場 → 突襲失敗` }
@@ -3172,7 +3314,7 @@
       if (!list.length) { box.innerHTML = '<div class="text-center py-6 text-slate-500 text-xs">目前還沒有使用過的卡牌</div>'; return; }
       const toneColor = { good: '#6ee7b7', bad: '#fda4af', info: '#fcd34d', muted: '#94a3b8' };
       box.innerHTML = list.map(c => {
-        const def = CARD_DATABASE.find(x => x.id === c.cardId) || { name: c.cardId, icon: 'fa-question', color: '#94a3b8' };
+        const def = ALL_CARDS.find(x => x.id === c.cardId) || { name: c.cardId, icon: 'fa-question', color: '#94a3b8' };
         const team = teams.find(t => t.id === c.teamId);
         const r = cardResultText(c);
         const when = c.scheduledDate > today ? '已預約' : c.scheduledDate === today ? '今日生效' : '已生效';
@@ -3602,18 +3744,18 @@
       const list = teams.map((t, i) => `${i + 1}. ${t.name}`).join('\n');
       const ti = Number(await uiPrompt('手動發卡（1/2）', `發卡給哪一隊？輸入編號：\n${list}`)) - 1;
       if (!teams[ti]) return;
-      const cards = CARD_DATABASE.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
+      const cards = ALL_CARDS.map((c, i) => `${i + 1}. ${c.name}`).join('\n');
       const ci = Number(await uiPrompt('手動發卡（2/2）', `發哪一張卡？輸入編號：\n${cards}`)) - 1;
-      if (!CARD_DATABASE[ci]) return;
+      if (!ALL_CARDS[ci]) return;
       cardsInventory.push({
-        instanceId: 'inst-' + Date.now(), cardId: CARD_DATABASE[ci].id, teamId: teams[ti].id,
+        instanceId: 'inst-' + Date.now(), cardId: ALL_CARDS[ci].id, teamId: teams[ti].id,
         dateDrawn: localDateStr(), sourceDate: '', scheduledDate: '', status: 'held', targetTeamId: null,
         updatedAt: new Date().toISOString()
       });
       renderCardManageTable();
       renderAll();
       triggerCloudSave();
-      showToast(`已發給 ${teams[ti].name}【${CARD_DATABASE[ci].name}】`, 'success');
+      showToast(`已發給 ${teams[ti].name}【${ALL_CARDS[ci].name}】`, 'success');
     }
 
     // ==========================================
@@ -4053,13 +4195,13 @@
     function showRulesModal() {
       const list = document.getElementById('rulesCardList');
       if (list) {
-        list.innerHTML = CARD_DATABASE.map(c => `
+        list.innerHTML = ALL_CARDS.map(c => `
           <div class="flex items-start gap-3 bg-slate-900/70 border border-slate-700/60 rounded-xl p-3">
             <div class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center" style="background:${c.color}22;color:${c.color}">
               <i class="fa-solid ${c.icon}"></i>
             </div>
             <div>
-              <div class="font-bold text-amber-200">${c.name} <span class="text-[10px] font-mono text-slate-400 ml-1">${c.category}・${c.rarity}・抽中率 ${CARD_WEIGHTS[c.id] || 10}%</span></div>
+              <div class="font-bold text-amber-200">${c.name} <span class="text-[10px] font-mono text-slate-400 ml-1">${c.category}・${c.rarity}・${c.hidden ? '12/19～12/31 限定・每日抽卡與商店都有機會出現' : `抽中率 ${CARD_WEIGHTS[c.id] || 10}%`}</span></div>
               <div class="text-[12px] text-slate-300 mt-0.5">${c.desc}</div>
             </div>
           </div>`).join('');
@@ -5017,7 +5159,7 @@ function doPost(e) {
         bar.classList.add('hidden');
         return;
       }
-      const joined = lines.map(escapeHtml).join('<span class="mx-8 opacity-60">⚓</span>');
+      const joined = lines.map(escapeHtml).join('<span class="mq-sep">✦ ⚓ ✦</span>');
       if (track.dataset.content !== joined) {
         track.dataset.content = joined;
         track.innerHTML = joined;
@@ -5404,7 +5546,7 @@ function doPost(e) {
     // 24. 航海商店（金幣、每日隨機上架、熱門漲價）
     // ==========================================
     function activeLedger() { return coinLedger.filter(e => !coinEpoch || String(e.at) >= coinEpoch); }
-    function coinBalance(teamId) { return activeLedger().filter(e => e.teamId === teamId).reduce((s, e) => s + (Number(e.amount) || 0), 0); }
+    function coinBalance(teamId) { return activeLedger().filter(e => e.teamId === teamId).reduce((s, e) => s + (Number(e.amount) || 0), 0) + cardCoinRewards(teamId); }
     function shopSoldCount(cardId) { return activeLedger().filter(e => e.type === 'buy' && e.cardId === cardId).length; }
     // ===== 浮動價格 =====
     // 兌換價 = 基本價 ＋ 今日行情（每天隨機 ±swing）＋ 供需（被兌換 +step、被回收 −step）
@@ -5464,9 +5606,9 @@ function doPost(e) {
 
     // 每日上架：依抽中機率加權隨機（越稀有越少出現），同一天所有裝置看到的都一樣
     function shopStock(date) {
-      if (isXmasSale(date)) return CARD_DATABASE.map(c => c.id); // 聖誕節：全部上架
+      if (isXmasSale(date)) return cardPoolOn(date).map(c => c.id); // 聖誕節：全部上架（含隱藏卡）
       const rnd = seededRandom('pq-shop-v1:' + date);
-      const pool = CARD_DATABASE.map(c => ({ id: c.id, w: CARD_WEIGHTS[c.id] || 10 }));
+      const pool = cardPoolOn(date).map(c => ({ id: c.id, w: cardWeight(c.id) }));
       const out = [];
       const n = Math.min(shopConfig.slots || 4, pool.length);
       while (out.length < n && pool.length) {
@@ -5500,7 +5642,7 @@ function doPost(e) {
       const today = localDateStr();
       const stock = shopStock(today);
       const t = !isAdmin() ? currentTeam() : null;
-      const rarityCls = { RARE: 'text-sky-300', EPIC: 'text-violet-300', LEGENDARY: 'text-amber-300', CHAOS: 'text-rose-300', MYSTIC: 'text-fuchsia-300' };
+      const rarityCls = { RARE: 'text-sky-300', EPIC: 'text-violet-300', LEGENDARY: 'text-amber-300', CHAOS: 'text-rose-300', MYSTIC: 'text-fuchsia-300', XMAS: 'text-emerald-300' };
       const recent = activeLedger().slice(-8).reverse();
       const typeLabel = { sell: '回收', buy: '兌換', grant: '發放' };
 
@@ -5510,6 +5652,12 @@ function doPost(e) {
         <div class="mb-4 rounded-2xl p-4 border-2 border-emerald-400/60 text-center" style="background:linear-gradient(90deg,#7f1d1d,#064e3b,#7f1d1d)">
           <div class="text-xl sm:text-2xl font-black text-white">🎄 聖誕節限定特賣 🎅</div>
           <div class="text-sm font-bold text-amber-200 mt-1">今天全部卡片都上架！每張隨機 10%～30% OFF，購買張數無上限</div>
+          <div class="mt-3 inline-flex flex-wrap items-center justify-center gap-3 bg-black/25 border border-amber-300/60 rounded-xl px-4 py-2">
+            <span class="text-2xl">🎁</span>
+            <span class="text-left"><b class="text-amber-200">神秘聖誕禮盒</b><span class="block text-[11px] text-slate-200">隨機開出聖誕隱藏卡：🦌 麋鹿雪橇衝刺／🏴‍☠️ ONE PIECE 藏寶圖（各 50%）・每隊限 1 個</span></span>
+            <b class="font-mono text-amber-300 text-lg">💰 ${XMAS_BOX_PRICE}</b>
+            ${t ? (xmasBoxBought(t.id, today) ? '<span class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-bold">已開過</span>' : '<button onclick="buyMysteryBox()" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black">開禮盒</button>') : ''}
+          </div>
           <div class="text-xs text-emerald-200 mt-1">12/26 00:00 準時關店　⏰ 剩下 <b class="font-mono">${(() => { const end = new Date(today + 'T00:00:00'); end.setDate(end.getDate() + 1); const m = Math.max(0, Math.floor((end - new Date()) / 60000)); return `${Math.floor(m / 60)} 小時 ${m % 60} 分`; })()}</b></div>
         </div>` : '';
       document.getElementById('shopStockList').innerHTML = stock.map(id => {
@@ -5533,12 +5681,12 @@ function doPost(e) {
           </div>`;
       }).join('');
 
-      document.getElementById('shopPriceTable').innerHTML = CARD_DATABASE.map(c => {
+      document.getElementById('shopPriceTable').innerHTML = cardPoolOn(today).map(c => {
         const p = shopConfig.prices[c.id], cur = shopBuyPrice(c.id), onSale = stock.includes(c.id);
         return `<tr class="${onSale ? 'bg-amber-500/5' : ''}">
           <td class="py-2 px-3 font-bold text-slate-100 whitespace-nowrap"><span style="color:${c.color}"><i class="fa-solid ${c.icon} mr-1"></i></span>${escapeHtml(c.name)}${onSale ? '<span class="ml-1 text-[10px] px-1.5 rounded bg-amber-500 text-slate-950 font-black">今日上架</span>' : ''}${xmas ? `<span class="ml-1 text-[10px] px-1.5 rounded bg-rose-600 text-white font-black">🎄 -${xmasDiscountPct(c.id, today)}%</span>` : ''}</td>
           <td class="py-2 px-3 text-[11px] font-mono ${rarityCls[c.rarity] || ''}">${c.rarity}</td>
-          <td class="py-2 px-3 text-right font-mono">${CARD_WEIGHTS[c.id] || 10}%</td>
+          <td class="py-2 px-3 text-right font-mono">${cardWeight(c.id)}%</td>
           <td class="py-2 px-3 text-right font-mono text-emerald-300">${p.sell}</td>
           <td class="py-2 px-3 text-right font-mono text-slate-400">${p.buy}</td>
           <td class="py-2 px-3 text-right font-mono ${shopDailyDelta(c.id, today) > 0 ? 'text-rose-300' : shopDailyDelta(c.id, today) < 0 ? 'text-emerald-300' : 'text-slate-500'}">${fmtSigned(shopDailyDelta(c.id, today))}</td>
@@ -5597,6 +5745,33 @@ function doPost(e) {
       const ok = await triggerCloudSave();
       if (window.confetti) confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
       if (ok !== false) showToast(`🏪 兌換成功！【${c.name}】已放進船艙，記得設定使用日`, 'success');
+    }
+
+    // 🎁 神秘聖誕禮盒（12/25 限定、每隊 1 個）
+    const XMAS_BOX_PRICE = 4;
+    const xmasBoxBought = (teamId, date) => activeLedger().some(e => e.teamId === teamId && e.date === date && e.box);
+    async function buyMysteryBox() {
+      const t = currentTeam();
+      if (!t) { openTeamLoginModal(); return; }
+      const today = localDateStr();
+      if (!isXmasSale(today)) { showToast('神秘聖誕禮盒只在 12/25 販售', 'error'); renderShop(); return; }
+      try { await refreshForTeamAction(); } catch (e) { showToast('連不到試算表，請確認網路後再試', 'error'); return; }
+      if (xmasBoxBought(t.id, today)) { showToast('每隊限開 1 個禮盒，你們已經開過了', 'error'); renderShop(); return; }
+      const bal = coinBalance(t.id);
+      if (bal < XMAS_BOX_PRICE) { showToast(`金幣不足：需要 ${XMAS_BOX_PRICE}，目前只有 ${bal}`, 'error'); renderShop(); return; }
+      if (!await uiConfirm('🎁 神秘聖誕禮盒', `用 ${XMAS_BOX_PRICE} 金幣打開神秘聖誕禮盒？\n會隨機開出一張聖誕隱藏卡（每隊限 1 個）。`, { okText: '打開！' })) return;
+      const r = new Uint32Array(1); (window.crypto || {}).getRandomValues ? crypto.getRandomValues(r) : (r[0] = Math.floor(Math.random() * 2 ** 32));
+      const cardId = r[0] % 2 === 0 ? 'C10' : 'C11';
+      const now = new Date().toISOString();
+      const instanceId = `xmas-${t.id}-${Date.now().toString(36)}`;
+      cardsInventory.push({ instanceId, cardId, teamId: t.id, dateDrawn: today, sourceDate: '', source: 'xmasbox', scheduledDate: '', status: 'held', targetTeamId: null, updatedAt: now });
+      coinLedger.push({ id: newLedgerId(), teamId: t.id, date: today, type: 'buy', amount: -XMAS_BOX_PRICE, cardId, instanceId, box: true, note: '神秘聖誕禮盒', at: now });
+      renderAll();
+      const ok = await triggerCloudSave();
+      if (window.confetti) confetti({ particleCount: 160, spread: 100, origin: { y: 0.55 }, colors: ['#ef4444', '#10b981', '#fbbf24', '#ffffff'] });
+      const c = cardDefOf(cardId);
+      await uiDialog({ title: '🎁 禮盒打開了！', message: `恭喜 ${t.name} 獲得聖誕隱藏卡\n\n【${c.name}】\n\n${c.desc}\n\n已放進船艙，記得前一天設定使用日！`, okText: '太棒了' });
+      if (ok === false) showToast('寫入試算表失敗，請稍後重新整理確認', 'error');
     }
 
     async function sellCardToShop(instanceId) {
