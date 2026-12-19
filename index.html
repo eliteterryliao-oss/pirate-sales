@@ -1727,7 +1727,7 @@
         category: '增益卡',
         rarity: 'RARE',
         icon: 'fa-wind',
-        desc: '隔日全隊完成之 Demo 分數直接翻倍（每場由 2 點變為 4 點）！',
+        desc: '使用日全隊完成之 Demo 分數直接翻倍（每場由 2 點變為 4 點），系統自動加分！同一天用多張會再翻倍疊加。',
         color: '#3b82f6'
       },
       {
@@ -1804,7 +1804,7 @@
       }
     ];
 
-    // 聖誕隱藏卡：12/19～12/31 每日抽卡、商店都有機會出現；12/25 全部上架，另有神秘禮盒
+    // 聖誕隱藏卡：12/19～12/31 每日抽卡、商店都有機會出現；12/24 全部上架，另有神秘禮盒
     const HIDDEN_CARDS = [
       {
         id: 'C10',
@@ -2426,7 +2426,8 @@
 
     // ===== 朗姆酒同盟 vs 免死金牌：被結盟的一方手上有金牌 → 自動擋下（兩張卡都用掉）=====
     const ALLY_SHIELD_SINCE = '2026-12-18';
-    const CARD_AUTO_SINCE = '2026-12-19'; // 這天起：朗姆酒同盟、黑鬍子突襲由系統自動結算
+    const CARD_AUTO_SINCE = '2026-12-19';
+    const TAILWIND_AUTO_SINCE = '2026-12-20'; // 順風滿帆自動結算起始日
     const shieldableCard = c => (c.cardId === 'C2' && c.scheduledDate >= ALLY_SHIELD_SINCE) || (c.cardId === 'C3' && c.scheduledDate >= CARD_AUTO_SINCE);
     let shieldPlanCache = { key: '', plan: null };
     function heldShieldsOf(teamId, D, taken) {
@@ -2751,6 +2752,8 @@
       const wx = effectiveWeather(team, date);
       const eff = wx.eff || {};
       const callRest = isCallRestDay(date);
+      const tailCards = date >= TAILWIND_AUTO_SINCE ? cardsInventory.filter(c => c.cardId === 'C1' && c.teamId === team.id && c.scheduledDate === date && (c.status === 'scheduled' || c.status === 'used')).length : 0;
+      const tailMult = Math.pow(2, tailCards);
       const members = membersOnDate(team, date, dayLogs).map(m => {
         const metrics = {};
         METRIC_KEYS.forEach(k => metrics[k] = dayLogs.reduce((s, l) => s + (Number(l.members?.[m.id]?.[k]) || 0), 0));
@@ -2761,13 +2764,14 @@
           : (!leave && callBonusOf(metrics) > 0 ? 0 : null);
         const pens = dayPens.filter(p => p.member === m.id);
         const weatherBonus = (eff.demoBonus || 0) * metrics.demo;
+        const tailBonus = metrics.demo * 2 * (tailMult - 1); // 順風滿帆：Demo 分數翻倍（多張相乘）
         const rec = memberRecord(m.gkey || gkeyOf(team.id, m.id));
         const newbie = !!(rec && rec.callPenaltyFrom && date < rec.callPenaltyFrom);
         const callEffective = callMinutes === null ? null : callMinutes + callBonusOf(metrics);
         return {
           member: m, metrics, leave, newbie,
-          points: calculateMemberPoints(metrics) + weatherBonus,
-          weatherBonus,
+          points: calculateMemberPoints(metrics) + weatherBonus + tailBonus,
+          weatherBonus, tailBonus,
           contributed: hasMemberContributed(metrics),
           callMinutes,
           callBonus: callBonusOf(metrics),
@@ -2813,9 +2817,11 @@
       const penalty = dayPens.reduce((s, p) => s + (Number(p.points) || 0), 0) * (eff.lateMult || 1);
       const gamble = gamblerOn(team.id, date);
       const sled = sledOn(team.id, date);
+      const tailDemos = members.reduce((s, r) => s + (r.metrics.demo || 0), 0);
+      const tailNote = tailCards ? `⛵ 順風滿帆${tailCards > 1 ? ' ×' + tailCards + ' 張' : ''}：Demo 每場 ${2 * tailMult} 點（+${tailDemos * 2 * (tailMult - 1)}）` : '';
       const final = Math.round((boosted + callTotal - penalty) * gamble.mult * sled.mult * 10) / 10;
       return { team, date, members, base, combo, boosted, callTotal, penalty, final, hasEntry: dayLogs.length > 0, logs: dayLogs,
-               weather: wx.w, weatherEff: wx.eff, weatherNote: wx.note, holiday, callSummary, gambleMult: gamble.mult, gambleNote: [gamble.note, sled.note].filter(Boolean).join('　') };
+               weather: wx.w, weatherEff: wx.eff, weatherNote: wx.note, holiday, callSummary, gambleMult: gamble.mult, gambleNote: [tailNote, gamble.note, sled.note].filter(Boolean).join('　') };
     }
 
     // 週日（0）、週一（1）為通時休息日：通時不列入計分
@@ -3268,7 +3274,8 @@
       const day = team ? computeTeamDay(team, D) : null;
       const demos = day ? day.members.reduce((s, r) => s + (r.metrics.demo || 0), 0) : 0;
       switch (c.cardId) {
-        case 'C1': return { tone: 'info', text: `當天全隊 Demo ${demos} 場 → Demo 分數翻倍應再加 +${demos * 2} 點（手動結算）` };
+        case 'C1': return D >= TAILWIND_AUTO_SINCE ? { tone: demos ? 'good' : 'muted', text: day && day.gambleNote.includes('順風滿帆') ? day.gambleNote.split('　').find(x => x.includes('順風滿帆')) + '（已自動加分）' : `當天全隊 Demo ${demos} 場` }
+                                                   : { tone: 'info', text: `當天全隊 Demo ${demos} 場 → Demo 分數翻倍應再加 +${demos * 2} 點（手動結算）` };
         case 'C2': {
           const ally = teams.find(t => t.id === c.targetTeamId);
           if (!ally || !day) return { tone: 'muted', text: `與 ${tname(c.targetTeamId)} 結盟` };
@@ -5701,8 +5708,8 @@ function doPost(e) {
       return activeLedger().filter(e => e.cardId === cardId && (!uptoDate || e.date <= uptoDate))
         .reduce((s, e) => s + (e.type === 'buy' ? 1 : e.type === 'sell' ? -1 : 0), 0);
     }
-    // ===== 聖誕特賣：12/25 全卡上架、每張隨機 10%–30% 折扣，12/26 00:00 關店 =====
-    const isXmasSale = date => String(date || '').slice(5) === '12-25';
+    // ===== 平安夜特賣：12/24 全卡上架、每張隨機 10%–30% 折扣、不限張數，12/25 00:00 關店 =====
+    const isXmasSale = date => String(date || '').slice(5) === '12-24'; // 平安夜特賣日
     const shopLimitOn = date => isXmasSale(date) ? Infinity : shopConfig.dailyLimit; // 聖誕節不限張數
     const shopLimitText = date => isXmasSale(date) ? '無上限' : String(shopConfig.dailyLimit);
     function xmasDiscountPct(cardId, date) {
@@ -5785,15 +5792,15 @@ function doPost(e) {
       const banner = document.getElementById('shopXmasBanner');
       if (banner) banner.innerHTML = xmas ? `
         <div class="mb-4 rounded-2xl p-4 border-2 border-emerald-400/60 text-center" style="background:linear-gradient(90deg,#7f1d1d,#064e3b,#7f1d1d)">
-          <div class="text-xl sm:text-2xl font-black text-white">🎄 聖誕節限定特賣 🎅</div>
-          <div class="text-sm font-bold text-amber-200 mt-1">今天全部卡片都上架！每張隨機 10%～30% OFF，購買張數無上限</div>
+          <div class="text-xl sm:text-2xl font-black text-white">🎄 平安夜限定特賣 🎅</div>
+          <div class="text-sm font-bold text-amber-200 mt-1">🎅 聖誕節 12/25 每隊最多可同時使用 3 張卡、效果疊加！今天記得預約<br>今天全部卡片都上架！每張隨機 10%～30% OFF，購買張數無上限</div>
           <div class="mt-3 inline-flex flex-wrap items-center justify-center gap-3 bg-black/25 border border-amber-300/60 rounded-xl px-4 py-2">
             <span class="text-2xl">🎁</span>
             <span class="text-left"><b class="text-amber-200">神秘聖誕禮盒</b><span class="block text-[11px] text-slate-200">隨機開出聖誕隱藏卡：🦌 麋鹿雪橇衝刺／🏴‍☠️ ONE PIECE 藏寶圖（各 50%）・每隊限 1 個</span></span>
             <b class="font-mono text-amber-300 text-lg">💰 ${XMAS_BOX_PRICE}</b>
             ${t ? (xmasBoxBought(t.id, today) ? '<span class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-bold">已開過</span>' : '<button onclick="buyMysteryBox()" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black">開禮盒</button>') : ''}
           </div>
-          <div class="text-xs text-emerald-200 mt-1">12/26 00:00 準時關店　⏰ 剩下 <b class="font-mono">${(() => { const end = new Date(today + 'T00:00:00'); end.setDate(end.getDate() + 1); const m = Math.max(0, Math.floor((end - new Date()) / 60000)); return `${Math.floor(m / 60)} 小時 ${m % 60} 分`; })()}</b></div>
+          <div class="text-xs text-emerald-200 mt-1">12/25 00:00 準時關店　⏰ 剩下 <b class="font-mono">${(() => { const end = new Date(today + 'T00:00:00'); end.setDate(end.getDate() + 1); const m = Math.max(0, Math.floor((end - new Date()) / 60000)); return `${Math.floor(m / 60)} 小時 ${m % 60} 分`; })()}</b></div>
         </div>` : '';
       document.getElementById('shopStockList').innerHTML = stock.map(id => {
         const c = cardDefOf(id);
@@ -5871,7 +5878,7 @@ function doPost(e) {
       if (teamBuysOn(t.id, today) >= shopLimitOn(today)) { showToast(`今天已經兌換 ${shopConfig.dailyLimit} 張了，明天再來！`, 'error'); renderShop(); return; }
       if (bal < price) { showToast(`金幣不足：需要 ${price}，目前只有 ${bal}`, 'error'); renderShop(); return; }
       const c = cardDefOf(cardId);
-      if (!await uiConfirm('兌換卡片', `用 ${price} 金幣兌換【${c.name}】？\n兌換後餘額：${bal - price} 金幣\n（${isXmasSale(today) ? '🎄 聖誕節不限張數' : `今天每隊限兌換 ${shopConfig.dailyLimit} 張`}）`, { okText: '兌換' })) return;
+      if (!await uiConfirm('兌換卡片', `用 ${price} 金幣兌換【${c.name}】？\n兌換後餘額：${bal - price} 金幣\n（${isXmasSale(today) ? '🎄 平安夜不限張數' : `今天每隊限兌換 ${shopConfig.dailyLimit} 張`}）`, { okText: '兌換' })) return;
       const now = new Date().toISOString();
       const instanceId = `shop-${t.id}-${Date.now().toString(36)}`;
       cardsInventory.push({ instanceId, cardId, teamId: t.id, dateDrawn: today, sourceDate: '', source: 'shop', scheduledDate: '', status: 'held', targetTeamId: null, updatedAt: now });
@@ -5882,14 +5889,14 @@ function doPost(e) {
       if (ok !== false) showToast(`🏪 兌換成功！【${c.name}】已放進船艙，記得設定使用日`, 'success');
     }
 
-    // 🎁 神秘聖誕禮盒（12/25 限定、每隊 1 個）
+    // 🎁 神秘聖誕禮盒（12/24 限定、每隊 1 個）
     const XMAS_BOX_PRICE = 4;
     const xmasBoxBought = (teamId, date) => activeLedger().some(e => e.teamId === teamId && e.date === date && e.box);
     async function buyMysteryBox() {
       const t = currentTeam();
       if (!t) { openTeamLoginModal(); return; }
       const today = localDateStr();
-      if (!isXmasSale(today)) { showToast('神秘聖誕禮盒只在 12/25 販售', 'error'); renderShop(); return; }
+      if (!isXmasSale(today)) { showToast('神秘聖誕禮盒只在 12/24 平安夜販售', 'error'); renderShop(); return; }
       try { await refreshForTeamAction(); } catch (e) { showToast('連不到試算表，請確認網路後再試', 'error'); return; }
       if (xmasBoxBought(t.id, today)) { showToast('每隊限開 1 個禮盒，你們已經開過了', 'error'); renderShop(); return; }
       const bal = coinBalance(t.id);
@@ -6468,6 +6475,18 @@ function doPost(e) {
         ${groups.done.length ? section('✅ 已生效 / 已使用', groups.done, '') : ''}`;
     }
 
+    // 同一隊同一天最多可生效幾張卡（12/25 聖誕節：3 張，效果疊加；其他日子不限）
+    const cardsPerDayLimit = date => String(date || '').slice(5) === '12-25' ? 3 : Infinity;
+    function cardsScheduledOn(teamId, date, exceptId) {
+      return cardsInventory.filter(x => x.teamId === teamId && x.scheduledDate === date && x.instanceId !== exceptId && !x.consumedBy &&
+        (x.status === 'scheduled' || x.status === 'used')).length;
+    }
+    function checkDayCardLimit(teamId, date, exceptId) {
+      const lim = cardsPerDayLimit(date);
+      if (cardsScheduledOn(teamId, date, exceptId) >= lim) { showToast(`${date.slice(5).replace('-', '/')} 每隊最多只能使用 ${lim} 張卡，已經滿了`, 'error'); return false; }
+      return true;
+    }
+
     async function scheduleCardByTeam(instanceId) {
       const t = currentTeam();
       const c = cardsInventory.find(x => x.instanceId === instanceId);
@@ -6476,6 +6495,7 @@ function doPost(e) {
       const date = document.getElementById('cab_date_' + instanceId).value;
       const tmr = tomorrowStr();
       if (!date || date < tmr) { showToast(`使用日期最早只能選 ${tmr}（必須前一天設定）`, 'error'); renderCabin(); return; }
+      if (!checkDayCardLimit(t.id, date, c.instanceId)) { renderCabin(); return; }
       let targetTeamId = c.targetTeamId || null;
       if (TARGET_CARDS[c.cardId]) {
         targetTeamId = document.getElementById('cab_target_' + instanceId).value;
@@ -6632,6 +6652,7 @@ function doPost(e) {
       if (!t || !c || c.teamId !== t.id || c.cardId !== 'C4') return;
       if (c.swapUsedAt) { showToast('這張換水手卡已經使用了', 'error'); renderCabin(); return; }
       const tmr = tomorrowStr();
+      if (!checkDayCardLimit(t.id, tmr, c.instanceId)) return;
       const mine = resolveSwaps().rosterAt(t.id, tmr).find(g => SWAP_POOL.includes(g));
       if (!mine) { showToast(`${t.name} 明天沒有可交換的隊員（只限 ${SWAP_POOL_NAMES}）`, 'error'); return; }
       const ok = await uiConfirm('🔄 換水手卡', `確定使用嗎？\n\n${tmr} 當天，你們的「${nameOfKey(mine)}」會與隨機抽出的另一艘船上的交換隊員（${SWAP_POOL.filter(g => g !== mine).map(nameOfKey).join('、')} 其中一位）互換，兩人都帶著個人戰功分跳槽。\n被抽中的船手上若有免死金牌，會自動擋下（這張卡和對方一張金牌都會用掉）。\n\n使用後無法取消。`, { okText: '使用' });
@@ -6656,6 +6677,7 @@ function doPost(e) {
       if (!t || !c || c.teamId !== t.id || c.cardId !== 'C6') return;
       if (c.diceRolledAt) { showToast('這張雙面賭徒已經擲過骰子了', 'error'); renderCabin(); return; }
       const tmr = tomorrowStr();
+      if (!checkDayCardLimit(t.id, tmr, c.instanceId)) return;
       const ok = await uiConfirm('🎲 雙面賭徒', `確定要擲骰嗎？\n\n兩顆骰子加總：雙數 → ${tmr} 整日結算 ×2；單數 → ×0.5。\n擲完立即鎖定，不能取消或改日期。`, { okText: '擲骰！' });
       if (!ok) return;
       const d = gamblerDice(c);
