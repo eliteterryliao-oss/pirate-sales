@@ -2427,7 +2427,7 @@
     // ===== 朗姆酒同盟 vs 免死金牌：被結盟的一方手上有金牌 → 自動擋下（兩張卡都用掉）=====
     const ALLY_SHIELD_SINCE = '2026-12-18';
     const CARD_AUTO_SINCE = '2026-12-19';
-    const TAILWIND_AUTO_SINCE = '2026-12-20'; // 順風滿帆自動結算起始日
+    const TAILWIND_AUTO_SINCE = '2026-01-01'; // 順風滿帆：所有使用日都自動結算
     const shieldableCard = c => (c.cardId === 'C2' && c.scheduledDate >= ALLY_SHIELD_SINCE) || (c.cardId === 'C3' && c.scheduledDate >= CARD_AUTO_SINCE);
     let shieldPlanCache = { key: '', plan: null };
     function heldShieldsOf(teamId, D, taken) {
