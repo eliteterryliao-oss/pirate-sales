@@ -4647,8 +4647,8 @@ function doPost(e) {
       resolveSwaps().results.filter(r => r.status === 'done' && r.date >= fromDate && r.date <= toDate).forEach(r => {
         const outOf = (r.from === teamId && r.x === g) ? r.to : (r.to === teamId && r.y === g) ? r.from : null;
         const into = (r.to === teamId && r.x === g) ? r.from : (r.from === teamId && r.y === g) ? r.to : null;
-        if (outOf && !onlyIn) tags.push(`<span class="ml-1 text-[9px] px-1 rounded bg-orange-900/70 text-orange-200 align-middle whitespace-nowrap">⇄ ${md(r.date)} 起換到 ${short(outOf)}</span>`);
-        if (into) tags.push(`<span class="ml-1 text-[9px] px-1 rounded bg-orange-900/70 text-orange-200 align-middle whitespace-nowrap">⇄ ${md(r.date)} 起從 ${short(into)} 換入</span>`);
+        if (outOf && !onlyIn) tags.push(`<div class="text-[10px] text-orange-300 leading-tight mt-0.5">⇄ ${md(r.date)} 起換到 ${short(outOf)}</div>`);
+        if (into) tags.push(`<div class="text-[10px] text-orange-300 leading-tight mt-0.5">⇄ ${md(r.date)} 起從 ${short(into)} 換入</div>`);
       });
       return tags.join('');
     }
@@ -4880,16 +4880,16 @@ function doPost(e) {
       const md = s => s.slice(5).replace('-', '/');
       document.getElementById('callLogTitle').textContent = `${md(wk.start)}（二）～ ${md(wk.end)}（六）每週通時`;
       head.innerHTML = `<tr><th class="py-3 px-3">戰隊</th><th class="py-3 px-3">隊員</th>
-        ${wk.dates.map(dd => `<th class="py-3 px-3 text-right ${isHoliday(dd) ? 'text-pink-200' : ''}">${md(dd)}（${WEEKDAY_ZH[new Date(dd + 'T12:00:00').getDay()]}）${isHoliday(dd) ? '🏖️' : ''}</th>`).join('')}
+        ${wk.dates.map(dd => `<th class="py-3 px-2 text-right ${isHoliday(dd) ? 'text-pink-200' : ''}">${md(dd)}（${WEEKDAY_ZH[new Date(dd + 'T12:00:00').getDay()]}）${isHoliday(dd) ? '🏖️' : ''}</th>`).join('')}
         <th class="py-3 px-3 text-right border-l border-slate-700">週實際通時</th><th class="py-3 px-3 text-right">週通時加計</th><th class="py-3 px-3 text-right">週總通時</th><th class="py-3 px-3 text-right border-l border-slate-700" title="上班日 × ${CALL_QUOTA} 分（請假日不計）">當週通時目標</th><th class="py-3 px-3 text-right" title="當週通時目標 − 週總通時">當週欠通時數</th><th class="py-3 px-3 text-right">週通時得分</th></tr>`;
       body.innerHTML = data.map(g => g.members.map((m, i) => `<tr class="hover:bg-slate-800/40">
-          ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800">${dot(g.team)}${escapeHtml(g.team.name)}</td>` : ''}
-          <td class="py-2 px-3 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}">${escapeHtml(m.member.name)}${swapTagHtml(g.team.id, m.member, wk.dates[0], wk.dates[wk.dates.length - 1])}</td>
+          ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800" style="width:120px;max-width:120px;white-space:normal;word-break:break-word">${dot(g.team)}${escapeHtml(g.team.name)}</td>` : ''}
+          <td class="py-2 px-2 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}" style="min-width:90px">${escapeHtml(m.member.name)}${swapTagHtml(g.team.id, m.member, wk.dates[0], wk.dates[wk.dates.length - 1])}</td>
           ${m.perDay.map(r => {
-            if (!r) return `<td class="py-2 px-3 text-right text-[10px] text-slate-600" title="這天不在本隊">不在隊</td>`;
+            if (!r) return `<td class="py-2 px-2 text-right text-[10px] text-slate-600" title="這天不在本隊">不在隊</td>`;
             const rec = r && r.callMinutes !== null;
-            if (r && r.leave) return `<td class="py-2 px-3 text-right text-[11px] text-emerald-300">🌴 假</td>`;
-            return `<td class="py-2 px-3 text-right font-mono ${rec ? 'text-violet-200' : 'text-slate-600'}" title="${rec ? `實際 ${r.callMinutes}＋加計 ${r.callBonus}` : '未登記'}">${r && (r.metrics?.deal || 0) > 0 ? '<span title="當日成交">👑</span>' : ''}${rec ? fmtMin(r.callEffective) : '—'}${rec && r.callBonus ? `<div class="text-[9px] text-slate-500">${r.callMinutes}+${r.callBonus}</div>` : ''}</td>`;
+            if (r && r.leave) return `<td class="py-2 px-2 text-right text-[11px] text-emerald-300">🌴 假</td>`;
+            return `<td class="py-2 px-2 text-right font-mono ${rec ? 'text-violet-200' : 'text-slate-600'}" title="${rec ? `實際 ${r.callMinutes}＋加計 ${r.callBonus}` : '未登記'}">${r && (r.metrics?.deal || 0) > 0 ? '<span title="當日成交">👑</span>' : ''}${rec ? fmtMin(r.callEffective) : '—'}${rec && r.callBonus ? `<div class="text-[9px] text-slate-500">${r.callMinutes}+${r.callBonus}</div>` : ''}</td>`;
           }).join('')}
           <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(m.actual)}</td>
           <td class="py-2 px-3 text-right font-mono">${fmtMin(m.bonus)}</td>
