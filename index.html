@@ -4637,6 +4637,22 @@ function doPost(e) {
     }
 
     // 計算某一天每支隊伍、每位隊員的戰績
+    // 換水手標籤：這位隊員在 [fromDate, toDate] 之間有沒有換進／換出這隊
+    function swapTagHtml(teamId, member, fromDate, toDate, onlyIn) {
+      const g = member && (member.gkey || gkeyOf(teamId, member.id));
+      if (!g) return '';
+      const short = id => { const t = teams.find(x => x.id === id); return t ? escapeHtml(t.name.replace(/\s*\(.*\)\s*$/, '')) : '?'; };
+      const md = d => d.slice(5).replace('-', '/');
+      const tags = [];
+      resolveSwaps().results.filter(r => r.status === 'done' && r.date >= fromDate && r.date <= toDate).forEach(r => {
+        const outOf = (r.from === teamId && r.x === g) ? r.to : (r.to === teamId && r.y === g) ? r.from : null;
+        const into = (r.to === teamId && r.x === g) ? r.from : (r.from === teamId && r.y === g) ? r.to : null;
+        if (outOf && !onlyIn) tags.push(`<span class="ml-1 text-[9px] px-1 rounded bg-orange-900/70 text-orange-200 align-middle whitespace-nowrap">⇄ ${md(r.date)} 起換到 ${short(outOf)}</span>`);
+        if (into) tags.push(`<span class="ml-1 text-[9px] px-1 rounded bg-orange-900/70 text-orange-200 align-middle whitespace-nowrap">⇄ ${md(r.date)} 起從 ${short(into)} 換入</span>`);
+      });
+      return tags.join('');
+    }
+
     function computeDailyRows(date) {
       const rows = [];
       teams.forEach(team => {
@@ -4719,7 +4735,7 @@ function doPost(e) {
           <tr class="${zero ? 'bg-slate-950/30' : 'hover:bg-slate-800/40'} ${last ? 'border-b-2 border-slate-700/70' : ''}">
             ${teamCell}
             <td class="py-2.5 px-3 whitespace-nowrap ${r.leave ? 'text-slate-500' : zero ? 'text-slate-400' : 'text-amber-200 font-bold'}">
-              ${escapeHtml(r.name)}${(r.metrics?.deal || 0) > 0 ? '<span class="ml-0.5" title="今日成交">👑</span>' : ''}${r.newbie ? '<span class="ml-1 text-[9px] px-1 rounded bg-sky-900/70 text-sky-200 align-middle">新人</span>' : ''}
+              ${escapeHtml(r.name)}${swapTagHtml(r.team.id, r.member, '2000-01-01', date, true)}${(r.metrics?.deal || 0) > 0 ? '<span class="ml-0.5" title="今日成交">👑</span>' : ''}${r.newbie ? '<span class="ml-1 text-[9px] px-1 rounded bg-sky-900/70 text-sky-200 align-middle">新人</span>' : ''}
               ${editable
                 ? `<label class="ml-1 inline-flex items-center gap-0.5 text-[10px] font-normal text-slate-400 cursor-pointer align-middle"><input type="checkbox" class="daily-leave accent-emerald-500" data-team="${r.team.id}" data-mid="${r.mid}" ${r.leave ? 'checked' : ''}>請假</label>`
                 : (r.leave ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-900/60 text-emerald-200 border border-emerald-600/50">🌴 請假</span>' : '')}
@@ -4868,8 +4884,9 @@ function doPost(e) {
         <th class="py-3 px-3 text-right border-l border-slate-700">週實際通時</th><th class="py-3 px-3 text-right">週通時加計</th><th class="py-3 px-3 text-right">週總通時</th><th class="py-3 px-3 text-right border-l border-slate-700" title="上班日 × ${CALL_QUOTA} 分（請假日不計）">當週通時目標</th><th class="py-3 px-3 text-right" title="當週通時目標 − 週總通時">當週欠通時數</th><th class="py-3 px-3 text-right">週通時得分</th></tr>`;
       body.innerHTML = data.map(g => g.members.map((m, i) => `<tr class="hover:bg-slate-800/40">
           ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800">${dot(g.team)}${escapeHtml(g.team.name)}</td>` : ''}
-          <td class="py-2 px-3 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}">${escapeHtml(m.member.name)}</td>
+          <td class="py-2 px-3 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}">${escapeHtml(m.member.name)}${swapTagHtml(g.team.id, m.member, wk.dates[0], wk.dates[wk.dates.length - 1])}</td>
           ${m.perDay.map(r => {
+            if (!r) return `<td class="py-2 px-3 text-right text-[10px] text-slate-600" title="這天不在本隊">不在隊</td>`;
             const rec = r && r.callMinutes !== null;
             if (r && r.leave) return `<td class="py-2 px-3 text-right text-[11px] text-emerald-300">🌴 假</td>`;
             return `<td class="py-2 px-3 text-right font-mono ${rec ? 'text-violet-200' : 'text-slate-600'}" title="${rec ? `實際 ${r.callMinutes}＋加計 ${r.callBonus}` : '未登記'}">${r && (r.metrics?.deal || 0) > 0 ? '<span title="當日成交">👑</span>' : ''}${rec ? fmtMin(r.callEffective) : '—'}${rec && r.callBonus ? `<div class="text-[9px] text-slate-500">${r.callMinutes}+${r.callBonus}</div>` : ''}</td>`;
