@@ -4820,6 +4820,20 @@ function doPost(e) {
     }
 
     // 回傳每隊、每位隊員在指定日期們的通時資料
+    // 業績成果加總：Demo、成交、線上／實體出席、邀約
+    function resultSums(perDay) {
+      const rs = perDay.filter(Boolean);
+      const t = k => rs.reduce((s, r) => s + (Number(r.metrics?.[k]) || 0), 0);
+      const online = t('attendOnline'), offline = t('attendOffline');
+      return { demo: t('demo'), deal: t('deal'), online, offline, attend: online + offline, invite: t('invite') };
+    }
+    const sumResults = list => ['demo', 'deal', 'online', 'offline', 'attend', 'invite'].reduce((o, k) => (o[k] = list.reduce((s, x) => s + (x[k] || 0), 0), o), {});
+    function resCell(o, strong) {
+      return `<td class="py-2 px-2 text-[11px] leading-tight border-l border-slate-700 whitespace-nowrap ${strong ? 'font-bold' : ''}">
+        <div>Demo <b class="text-amber-200">${o.demo}</b>・成交 <b class="text-amber-200">${o.deal}</b>${o.deal ? '👑' : ''}</div>
+        <div class="text-slate-400">出席 <b class="text-sky-200">${o.attend}</b>・線${o.online}／實${o.offline}</div></td>`;
+    }
+
     function collectCallData(dates) {
       return teams.map(team => {
         const days = dates.map(dd => computeTeamDay(team, dd));
@@ -4836,14 +4850,15 @@ function doPost(e) {
             effective: rec.reduce((s, r) => s + r.callEffective, 0),
             pts: rec.reduce((s, r) => s + r.callPts, 0),
             recorded: rec.length,
-            workdays: m.perDay.filter(r => r && !r.leave).length };
+            workdays: m.perDay.filter(r => r && !r.leave).length,
+            ...resultSums(m.perDay) };
         }).map(m => ({ ...m, target: m.workdays * CALL_QUOTA, owe: m.workdays * CALL_QUOTA - m.effective }));
         const sum = k => members.reduce((s, m) => s + m[k], 0);
         const perDayTeam = dates.map((_, di) => {
           const rs = members.map(m => m.perDay[di]).filter(r => r && r.callMinutes !== null && !r.leave);
           return rs.length ? rs.reduce((s, r) => s + r.callEffective, 0) : null;
         });
-        return { team, days, members, perDayTeam, actual: sum('actual'), bonus: sum('bonus'), effective: sum('effective'), pts: sum('pts'), recorded: sum('recorded'), workdays: sum('workdays'), target: sum('target'), owe: sum('target') - sum('effective') };
+        return { team, days, members, perDayTeam, demo: sum('demo'), deal: sum('deal'), online: sum('online'), offline: sum('offline'), attend: sum('attend'), invite: sum('invite'), actual: sum('actual'), bonus: sum('bonus'), effective: sum('effective'), pts: sum('pts'), recorded: sum('recorded'), workdays: sum('workdays'), target: sum('target'), owe: sum('target') - sum('effective') };
       });
     }
 
@@ -4873,33 +4888,37 @@ function doPost(e) {
         const data = collectCallData([date]);
         const dw = WEEKDAY_ZH[new Date(date + 'T12:00:00').getDay()];
         document.getElementById('callLogTitle').textContent = `${date}（週${dw}）每日通時`;
-        head.innerHTML = `<tr><th class="py-3 px-3">戰隊</th><th class="py-3 px-3">隊員</th><th class="py-3 px-3 text-right">實際通時</th><th class="py-3 px-3 text-right">通時加計</th><th class="py-3 px-3 text-right">總通時</th><th class="py-3 px-3 text-right">通時得分</th></tr>`;
+        head.innerHTML = `<tr><th class="py-3 px-3">戰隊</th><th class="py-3 px-3">隊員</th><th class="py-3 px-2 text-right">實際通時</th><th class="py-3 px-2 text-right">通時加計</th><th class="py-3 px-2 text-right">總通時</th><th class="py-3 px-2 text-right">通時得分</th>
+          <th class="py-3 px-2 text-right border-l border-slate-700">DEMO</th><th class="py-3 px-2 text-right">成交</th><th class="py-3 px-2 text-right">線上出席</th><th class="py-3 px-2 text-right">實體出席</th><th class="py-3 px-2 text-right">總出席</th></tr>`;
+        const n5 = o => `<td class="py-2 px-2 text-right font-mono border-l border-slate-700">${o.demo}</td><td class="py-2 px-2 text-right font-mono">${o.deal}${o.deal ? ' 👑' : ''}</td><td class="py-2 px-2 text-right font-mono">${o.online}</td><td class="py-2 px-2 text-right font-mono">${o.offline}</td><td class="py-2 px-2 text-right font-mono font-bold text-sky-200">${o.attend}</td>`;
         body.innerHTML = data.map(g => g.members.map((m, i) => {
           const r = m.perDay[0];
           const rec = r && r.callMinutes !== null;
           return `<tr class="hover:bg-slate-800/40">
             ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800">${dot(g.team)}${escapeHtml(g.team.name)}</td>` : ''}
             <td class="py-2 px-3 ${rec ? 'text-amber-200' : 'text-slate-500'}">${escapeHtml(m.member.name)}${r && (r.metrics?.deal || 0) > 0 ? '<span class="ml-0.5" title="今日成交">👑</span>' : ''}</td>
-            <td class="py-2 px-3 text-right font-mono">${rec ? fmtMin(r.callMinutes) : '—'}</td>
-            <td class="py-2 px-3 text-right font-mono">${rec ? fmtMin(r.callBonus) : (r && r.callBonus ? `<span class="text-slate-500">（${r.callBonus}）</span>` : '—')}</td>
-            <td class="py-2 px-3 text-right font-mono font-bold ${rec ? 'text-violet-200' : 'text-slate-600'}">${rec ? fmtMin(r.callEffective) : '—'}</td>
-            <td class="py-2 px-3 text-right font-mono font-bold ${ptsCls(rec ? r.callPts : 0)}">${r && r.leave ? '<span class="text-emerald-300 font-sans text-[11px]">🌴 請假</span>' : rec ? fmtSigned(r.callPts) : '—'}${rec && r.callNote && !r.leave ? `<div class="text-[9px] font-sans font-normal text-emerald-300"><s class="text-slate-500">${fmtSigned(r.callPtsRaw)}</s> ${r.callNote}</div>` : ''}</td>
+            <td class="py-2 px-2 text-right font-mono">${rec ? fmtMin(r.callMinutes) : '—'}</td>
+            <td class="py-2 px-2 text-right font-mono">${rec ? fmtMin(r.callBonus) : (r && r.callBonus ? `<span class="text-slate-500">（${r.callBonus}）</span>` : '—')}</td>
+            <td class="py-2 px-2 text-right font-mono font-bold ${rec ? 'text-violet-200' : 'text-slate-600'}">${rec ? fmtMin(r.callEffective) : '—'}</td>
+            <td class="py-2 px-2 text-right font-mono font-bold ${ptsCls(rec ? r.callPts : 0)}">${r && r.leave ? '<span class="text-emerald-300 font-sans text-[11px]">🌴 請假</span>' : rec ? fmtSigned(r.callPts) : '—'}${rec && r.callNote && !r.leave ? `<div class="text-[9px] font-sans font-normal text-emerald-300"><s class="text-slate-500">${fmtSigned(r.callPtsRaw)}</s> ${r.callNote}</div>` : ''}</td>
+            ${n5(m)}
           </tr>`;
         }).join('') + `<tr class="bg-violet-950/40 border-b-2 border-slate-700/70 font-bold">
             <td class="py-2 px-3 text-violet-200">隊伍小計（${g.recorded}/${g.members.length} 人已登記）
               ${g.days[0].callSummary.rest ? `<div class="text-[10px] font-normal text-slate-400">📅 週日週一休息日：通時不加分、不扣分</div>` : `<div class="text-[10px] font-normal ${g.days[0].callSummary.met ? 'text-emerald-300' : 'text-rose-300'}">責任額 ${g.days[0].callSummary.target} 分${g.days[0].callSummary.leave ? `（${g.days[0].callSummary.leave} 人請假）` : ''}｜小組 ${g.days[0].callSummary.teamTotal} 分 ${g.days[0].callSummary.anyRecorded ? (g.days[0].callSummary.met ? '✓ 達標，個人不扣分' : '✗ 未達標，個人照扣') : ''}</div>`}</td>
-            <td class="py-2 px-3 text-right font-mono">${fmtMin(g.actual)}</td>
-            <td class="py-2 px-3 text-right font-mono">${fmtMin(g.bonus)}</td>
-            <td class="py-2 px-3 text-right font-mono text-violet-100">${fmtMin(g.effective)}</td>
-            <td class="py-2 px-3 text-right font-mono ${ptsCls(g.pts)}">${fmtSigned(g.pts)}</td>
+            <td class="py-2 px-2 text-right font-mono">${fmtMin(g.actual)}</td>
+            <td class="py-2 px-2 text-right font-mono">${fmtMin(g.bonus)}</td>
+            <td class="py-2 px-2 text-right font-mono text-violet-100">${fmtMin(g.effective)}</td>
+            <td class="py-2 px-2 text-right font-mono ${ptsCls(g.pts)}">${fmtSigned(g.pts)}</td>
+            ${n5(g)}
           </tr>`).join('');
         const tot = k => data.reduce((s, g) => s + g[k], 0);
         foot.innerHTML = `<tr class="bg-violet-900/50 text-violet-50 font-black text-sm">
           <td class="py-3 px-3" colspan="2">全體合計（${tot('recorded')} 人已登記）</td>
-          <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('actual'))}</td>
-          <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('bonus'))}</td>
-          <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('effective'))}<div class="text-[10px] font-normal text-violet-200">${fmtHM(tot('effective'))}</div></td>
-          <td class="py-3 px-3 text-right font-mono">${fmtSigned(tot('pts'))}</td></tr>`;
+          <td class="py-3 px-2 text-right font-mono">${fmtMin(tot('actual'))}</td>
+          <td class="py-3 px-2 text-right font-mono">${fmtMin(tot('bonus'))}</td>
+          <td class="py-3 px-2 text-right font-mono">${fmtMin(tot('effective'))}<div class="text-[10px] font-normal text-violet-200">${fmtHM(tot('effective'))}</div></td>
+          <td class="py-3 px-2 text-right font-mono">${fmtSigned(tot('pts'))}</td>${n5(sumResults(data))}</tr>`;
         return;
       }
 
@@ -4913,37 +4932,39 @@ function doPost(e) {
         document.getElementById('callLogTitle').textContent = `${mr.y} 年 ${mr.m} 月通時（${mr.dates.length} 個上班日：週二～週六）`;
         head.innerHTML = `<tr><th class="py-3 px-3">戰隊</th><th class="py-3 px-2">隊員</th>
           ${mr.weeks.map((w, i) => `<th class="py-3 px-2 text-right">第 ${i + 1} 週<div class="text-[10px] font-normal text-slate-400">${md(w.from)}～${md(w.to)}</div></th>`).join('')}
-          <th class="py-3 px-3 text-right border-l border-slate-700">月實際通時</th><th class="py-3 px-3 text-right">月通時加計</th><th class="py-3 px-3 text-right">月總通時</th><th class="py-3 px-3 text-right border-l border-slate-700" title="上班日 × ${CALL_QUOTA} 分（請假日不計）">本月通時目標</th><th class="py-3 px-3 text-right" title="本月通時目標 − 月總通時">本月欠通時數</th><th class="py-3 px-3 text-right">月通時得分</th></tr>`;
+          <th class="py-3 px-2 text-right border-l border-slate-700">月實際通時</th><th class="py-3 px-2 text-right">月通時加計</th><th class="py-3 px-2 text-right">月總通時</th><th class="py-3 px-2 text-right border-l border-slate-700" title="上班日 × ${CALL_QUOTA} 分（請假日不計）">本月通時目標</th><th class="py-3 px-2 text-right" title="本月通時目標 − 月總通時">本月欠通時數</th><th class="py-3 px-2 text-right">月通時得分</th><th class="py-3 px-2 border-l border-slate-700">本月業績</th></tr>`;
         body.innerHTML = data.map(g => g.members.map((m, i) => `<tr class="hover:bg-slate-800/40">
-            ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800" style="width:120px;max-width:120px;white-space:normal;word-break:break-word">${dot(g.team)}${escapeHtml(g.team.name)}</td>` : ''}
-            <td class="py-2 px-2 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}" style="min-width:90px">${escapeHtml(m.member.name)}${swapTagHtml(g.team.id, m.member, mr.dates[0], mr.dates[mr.dates.length - 1])}</td>
+            ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800" style="width:100px;max-width:100px;white-space:normal" title="${escapeHtml(g.team.name)}">${dot(g.team)}${escapeHtml(g.team.name.replace(/\s*\(.*\)\s*$/, ''))}</td>` : ''}
+            <td class="py-2 px-2 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}" style="min-width:80px">${escapeHtml(m.member.name)}${swapTagHtml(g.team.id, m.member, mr.dates[0], mr.dates[mr.dates.length - 1])}</td>
             ${mr.weeks.map(w => wkHas(m.perDay, w) ? `<td class="py-2 px-2 text-right font-mono ${wkSum(m.perDay, w) !== null ? 'text-violet-200' : 'text-slate-600'}">${fmtMin(wkSum(m.perDay, w))}</td>` : `<td class="py-2 px-2 text-right text-[10px] text-slate-600" title="這週不在本隊">不在隊</td>`).join('')}
-            <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(m.actual)}</td>
-            <td class="py-2 px-3 text-right font-mono">${fmtMin(m.bonus)}</td>
-            <td class="py-2 px-3 text-right font-mono font-bold text-violet-200">${fmtMin(m.effective)}</td>
-            <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(m.target)}<div class="text-[9px] text-slate-500 font-sans">${m.workdays} 天 × ${CALL_QUOTA}</div></td>
+            <td class="py-2 px-2 text-right font-mono border-l border-slate-700">${fmtMin(m.actual)}</td>
+            <td class="py-2 px-2 text-right font-mono">${fmtMin(m.bonus)}</td>
+            <td class="py-2 px-2 text-right font-mono font-bold text-violet-200">${fmtMin(m.effective)}</td>
+            <td class="py-2 px-2 text-right font-mono border-l border-slate-700">${fmtMin(m.target)}<div class="text-[9px] text-slate-500 font-sans">${m.workdays} 天 × ${CALL_QUOTA}</div></td>
             ${oweCell(m.owe, true)}
-            <td class="py-2 px-3 text-right font-mono font-bold ${ptsCls(m.pts)}">${fmtSigned(m.pts)}</td>
+            <td class="py-2 px-2 text-right font-mono font-bold ${ptsCls(m.pts)}">${fmtSigned(m.pts)}</td>
+            ${resCell(m)}
           </tr>`).join('') + `<tr class="bg-violet-950/40 border-b-2 border-slate-700/70 font-bold">
             <td class="py-2 px-3 text-violet-200">隊伍小計</td>
             ${mr.weeks.map(w => { const vs = w.idx.map(i => g.perDayTeam[i]).filter(v => v !== null); return `<td class="py-2 px-2 text-right font-mono">${fmtMin(vs.length ? vs.reduce((s, v) => s + v, 0) : null)}</td>`; }).join('')}
-            <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(g.actual)}</td>
-            <td class="py-2 px-3 text-right font-mono">${fmtMin(g.bonus)}</td>
-            <td class="py-2 px-3 text-right font-mono text-violet-100">${fmtMin(g.effective)}</td>
-            <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(g.target)}</td>
+            <td class="py-2 px-2 text-right font-mono border-l border-slate-700">${fmtMin(g.actual)}</td>
+            <td class="py-2 px-2 text-right font-mono">${fmtMin(g.bonus)}</td>
+            <td class="py-2 px-2 text-right font-mono text-violet-100">${fmtMin(g.effective)}</td>
+            <td class="py-2 px-2 text-right font-mono border-l border-slate-700">${fmtMin(g.target)}</td>
             ${oweCell(g.owe)}
-            <td class="py-2 px-3 text-right font-mono ${ptsCls(g.pts)}">${fmtSigned(g.pts)}</td>
+            <td class="py-2 px-2 text-right font-mono ${ptsCls(g.pts)}">${fmtSigned(g.pts)}</td>
+            ${resCell(g, true)}
           </tr>`).join('');
         const tot = k => data.reduce((s, g) => s + g[k], 0);
         foot.innerHTML = `<tr class="bg-violet-900/50 text-violet-50 font-black text-sm">
           <td class="py-3 px-3" colspan="2">全體合計</td>
           ${mr.weeks.map(w => { const vs = data.flatMap(g => w.idx.map(i => g.perDayTeam[i])).filter(v => v !== null); return `<td class="py-3 px-2 text-right font-mono">${fmtMin(vs.length ? vs.reduce((s, v) => s + v, 0) : null)}</td>`; }).join('')}
-          <td class="py-3 px-3 text-right font-mono border-l border-slate-700">${fmtMin(tot('actual'))}</td>
-          <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('bonus'))}</td>
-          <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('effective'))}<div class="text-[10px] font-normal text-violet-200">${fmtHM(tot('effective'))}</div></td>
-          <td class="py-3 px-3 text-right font-mono border-l border-slate-700">${fmtMin(tot('target'))}</td>
+          <td class="py-3 px-2 text-right font-mono border-l border-slate-700">${fmtMin(tot('actual'))}</td>
+          <td class="py-3 px-2 text-right font-mono">${fmtMin(tot('bonus'))}</td>
+          <td class="py-3 px-2 text-right font-mono">${fmtMin(tot('effective'))}<div class="text-[10px] font-normal text-violet-200">${fmtHM(tot('effective'))}</div></td>
+          <td class="py-3 px-2 text-right font-mono border-l border-slate-700">${fmtMin(tot('target'))}</td>
           ${oweCell(tot('target') - tot('effective'))}
-          <td class="py-3 px-3 text-right font-mono">${fmtSigned(tot('pts'))}</td></tr>`;
+          <td class="py-3 px-2 text-right font-mono">${fmtSigned(tot('pts'))}</td>${resCell(sumResults(data), true)}</tr>`;
         return;
       }
       const wk = callWeekRange(inp.value);
@@ -4952,49 +4973,51 @@ function doPost(e) {
       document.getElementById('callLogTitle').textContent = `${md(wk.start)}（二）～ ${md(wk.end)}（六）每週通時`;
       head.innerHTML = `<tr><th class="py-3 px-3">戰隊</th><th class="py-3 px-3">隊員</th>
         ${wk.dates.map(dd => `<th class="py-3 px-2 text-right ${isHoliday(dd) ? 'text-pink-200' : ''}">${md(dd)}（${WEEKDAY_ZH[new Date(dd + 'T12:00:00').getDay()]}）${isHoliday(dd) ? '🏖️' : ''}</th>`).join('')}
-        <th class="py-3 px-3 text-right border-l border-slate-700">週實際通時</th><th class="py-3 px-3 text-right">週通時加計</th><th class="py-3 px-3 text-right">週總通時</th><th class="py-3 px-3 text-right border-l border-slate-700" title="上班日 × ${CALL_QUOTA} 分（請假日不計）">當週通時目標</th><th class="py-3 px-3 text-right" title="當週通時目標 − 週總通時">當週欠通時數</th><th class="py-3 px-3 text-right">週通時得分</th></tr>`;
+        <th class="py-3 px-2 text-right border-l border-slate-700">週實際通時</th><th class="py-3 px-2 text-right">週通時加計</th><th class="py-3 px-2 text-right">週總通時</th><th class="py-3 px-2 text-right border-l border-slate-700" title="上班日 × ${CALL_QUOTA} 分（請假日不計）">當週通時目標</th><th class="py-3 px-2 text-right" title="當週通時目標 − 週總通時">當週欠通時數</th><th class="py-3 px-2 text-right">週通時得分</th><th class="py-3 px-2 border-l border-slate-700">本週業績</th></tr>`;
       body.innerHTML = data.map(g => g.members.map((m, i) => `<tr class="hover:bg-slate-800/40">
-          ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800" style="width:120px;max-width:120px;white-space:normal;word-break:break-word">${dot(g.team)}${escapeHtml(g.team.name)}</td>` : ''}
-          <td class="py-2 px-2 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}" style="min-width:90px">${escapeHtml(m.member.name)}${swapTagHtml(g.team.id, m.member, wk.dates[0], wk.dates[wk.dates.length - 1])}</td>
+          ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800" style="width:100px;max-width:100px;white-space:normal" title="${escapeHtml(g.team.name)}">${dot(g.team)}${escapeHtml(g.team.name.replace(/\s*\(.*\)\s*$/, ''))}</td>` : ''}
+          <td class="py-2 px-2 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}" style="min-width:80px">${escapeHtml(m.member.name)}${swapTagHtml(g.team.id, m.member, wk.dates[0], wk.dates[wk.dates.length - 1])}</td>
           ${m.perDay.map(r => {
             if (!r) return `<td class="py-2 px-2 text-right text-[10px] text-slate-600" title="這天不在本隊">不在隊</td>`;
             const rec = r && r.callMinutes !== null;
             if (r && r.leave) return `<td class="py-2 px-2 text-right text-[11px] text-emerald-300">🌴 假</td>`;
             return `<td class="py-2 px-2 text-right font-mono ${rec ? 'text-violet-200' : 'text-slate-600'}" title="${rec ? `實際 ${r.callMinutes}＋加計 ${r.callBonus}` : '未登記'}">${r && (r.metrics?.deal || 0) > 0 ? '<span title="當日成交">👑</span>' : ''}${rec ? fmtMin(r.callEffective) : '—'}${rec && r.callBonus ? `<div class="text-[9px] text-slate-500">${r.callMinutes}+${r.callBonus}</div>` : ''}</td>`;
           }).join('')}
-          <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(m.actual)}</td>
-          <td class="py-2 px-3 text-right font-mono">${fmtMin(m.bonus)}</td>
-          <td class="py-2 px-3 text-right font-mono font-bold text-violet-200">${fmtMin(m.effective)}</td>
-          <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(m.target)}<div class="text-[9px] text-slate-500 font-sans">${m.workdays} 天 × ${CALL_QUOTA}</div></td>
+          <td class="py-2 px-2 text-right font-mono border-l border-slate-700">${fmtMin(m.actual)}</td>
+          <td class="py-2 px-2 text-right font-mono">${fmtMin(m.bonus)}</td>
+          <td class="py-2 px-2 text-right font-mono font-bold text-violet-200">${fmtMin(m.effective)}</td>
+          <td class="py-2 px-2 text-right font-mono border-l border-slate-700">${fmtMin(m.target)}<div class="text-[9px] text-slate-500 font-sans">${m.workdays} 天 × ${CALL_QUOTA}</div></td>
           ${oweCell(m.owe, true)}
-          <td class="py-2 px-3 text-right font-mono font-bold ${ptsCls(m.pts)}">${fmtSigned(m.pts)}</td>
+          <td class="py-2 px-2 text-right font-mono font-bold ${ptsCls(m.pts)}">${fmtSigned(m.pts)}</td>
+          ${resCell(m)}
         </tr>`).join('') + `<tr class="bg-violet-950/40 border-b-2 border-slate-700/70 font-bold">
           <td class="py-2 px-3 text-violet-200">隊伍小計<div class="text-[10px] font-normal text-slate-400">✓ 小組達標免扣</div></td>
-          ${g.perDayTeam.map((v, di) => { const cs = g.days[di].callSummary; return `<td class="py-2 px-3 text-right font-mono" title="責任額 ${cs.target} 分">${fmtMin(v)}${cs.anyRecorded ? `<div class="text-[9px] font-sans ${cs.met ? 'text-emerald-300' : 'text-rose-300'}">${cs.met ? '✓' : '✗'} /${cs.target}</div>` : ''}</td>`; }).join('')}
-          <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(g.actual)}</td>
-          <td class="py-2 px-3 text-right font-mono">${fmtMin(g.bonus)}</td>
-          <td class="py-2 px-3 text-right font-mono text-violet-100">${fmtMin(g.effective)}</td>
-          <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(g.target)}</td>
+          ${g.perDayTeam.map((v, di) => { const cs = g.days[di].callSummary; return `<td class="py-2 px-2 text-right font-mono" title="責任額 ${cs.target} 分">${fmtMin(v)}${cs.anyRecorded ? `<div class="text-[9px] font-sans ${cs.met ? 'text-emerald-300' : 'text-rose-300'}">${cs.met ? '✓' : '✗'} /${cs.target}</div>` : ''}</td>`; }).join('')}
+          <td class="py-2 px-2 text-right font-mono border-l border-slate-700">${fmtMin(g.actual)}</td>
+          <td class="py-2 px-2 text-right font-mono">${fmtMin(g.bonus)}</td>
+          <td class="py-2 px-2 text-right font-mono text-violet-100">${fmtMin(g.effective)}</td>
+          <td class="py-2 px-2 text-right font-mono border-l border-slate-700">${fmtMin(g.target)}</td>
           ${oweCell(g.owe)}
-          <td class="py-2 px-3 text-right font-mono ${ptsCls(g.pts)}">${fmtSigned(g.pts)}</td>
+          <td class="py-2 px-2 text-right font-mono ${ptsCls(g.pts)}">${fmtSigned(g.pts)}</td>
+          ${resCell(g, true)}
         </tr>`).join('');
       const tot = k => data.reduce((s, g) => s + g[k], 0);
       const dayTot = wk.dates.map((_, di) => { const vs = data.map(g => g.perDayTeam[di]).filter(v => v !== null); return vs.length ? vs.reduce((s, v) => s + v, 0) : null; });
       foot.innerHTML = `<tr class="bg-violet-900/50 text-violet-50 font-black text-sm">
         <td class="py-3 px-3" colspan="2">全體合計</td>
-        ${dayTot.map(v => `<td class="py-3 px-3 text-right font-mono">${fmtMin(v)}</td>`).join('')}
-        <td class="py-3 px-3 text-right font-mono border-l border-slate-700">${fmtMin(tot('actual'))}</td>
-        <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('bonus'))}</td>
-        <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('effective'))}<div class="text-[10px] font-normal text-violet-200">${fmtHM(tot('effective'))}</div></td>
-        <td class="py-3 px-3 text-right font-mono border-l border-slate-700">${fmtMin(tot('target'))}</td>
+        ${dayTot.map(v => `<td class="py-3 px-2 text-right font-mono">${fmtMin(v)}</td>`).join('')}
+        <td class="py-3 px-2 text-right font-mono border-l border-slate-700">${fmtMin(tot('actual'))}</td>
+        <td class="py-3 px-2 text-right font-mono">${fmtMin(tot('bonus'))}</td>
+        <td class="py-3 px-2 text-right font-mono">${fmtMin(tot('effective'))}<div class="text-[10px] font-normal text-violet-200">${fmtHM(tot('effective'))}</div></td>
+        <td class="py-3 px-2 text-right font-mono border-l border-slate-700">${fmtMin(tot('target'))}</td>
         ${oweCell(tot('target') - tot('effective'))}
-        <td class="py-3 px-3 text-right font-mono">${fmtSigned(tot('pts'))}</td></tr>`;
+        <td class="py-3 px-2 text-right font-mono">${fmtSigned(tot('pts'))}</td>${resCell(sumResults(data), true)}</tr>`;
     }
 
     // 當週欠通時：>0 紅色（還欠）；≤0 綠色（已達標，負數＝超出）
     function oweCell(v, bold) {
       const cls = v > 0 ? 'text-rose-300' : 'text-emerald-300';
-      return `<td class="py-2 px-3 text-right font-mono ${bold ? 'font-bold' : ''} ${cls}">${fmtMin(v)}<div class="text-[9px] font-sans font-normal">${v > 0 ? '還欠' : v < 0 ? '✓ 超出 ' + fmtMin(-v) : '✓ 剛好達標'}</div></td>`;
+      return `<td class="py-2 px-2 text-right font-mono ${bold ? 'font-bold' : ''} ${cls}">${fmtMin(v)}<div class="text-[9px] font-sans font-normal">${v > 0 ? '還欠' : v < 0 ? '✓ 超出 ' + fmtMin(-v) : '✓ 剛好達標'}</div></td>`;
     }
 
     function csvDownload(lines, filename) {
@@ -5014,22 +5037,23 @@ function doPost(e) {
       lines.push([`上班日：週二～週六，共 ${mr.dates.length} 天；每日責任額 ${CALL_QUOTA} 分；匯出時間 ${new Date().toLocaleString('zh-TW')}`]);
       lines.push([]);
       lines.push(['【本月總表】']);
-      lines.push(['戰隊', '隊員', '上班日數', '已登記天數', '請假天數', '實際通時', '通時加計', '總通時', '本月通時目標', '本月欠通時數', '結果', '通時得分合計', '換隊紀錄']);
+      lines.push(['戰隊', '隊員', '上班日數', '已登記天數', '請假天數', '實際通時', '通時加計', '總通時', '本月通時目標', '本月欠通時數', '結果', '通時得分合計', 'DEMO總數', '成交總數', '線上出席總數', '實體出席總數', '總出席數', '換隊紀錄']);
+      const R = o => [o.demo, o.deal, o.online, o.offline, o.attend];
       const result = owe => owe <= 0 ? (owe < 0 ? `達標（超出 ${-owe}）` : '達標') : `未達標（欠 ${owe}）`;
       const swapTxt = (teamId, m) => swapTagHtml(teamId, m, mr.dates[0], mr.dates[mr.dates.length - 1]).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       data.forEach(g => {
         g.members.forEach(m => {
           const leaves = m.perDay.filter(r => r && r.leave).length;
-          lines.push([g.team.name, m.member.name, m.workdays, m.recorded, leaves, m.actual, m.bonus, m.effective, m.target, Math.max(0, m.owe), result(m.owe), m.pts, swapTxt(g.team.id, m.member)]);
+          lines.push([g.team.name, m.member.name, m.workdays, m.recorded, leaves, m.actual, m.bonus, m.effective, m.target, Math.max(0, m.owe), result(m.owe), m.pts, ...R(m), swapTxt(g.team.id, m.member)]);
         });
-        lines.push([g.team.name, '隊伍小計', g.workdays, g.recorded, '', g.actual, g.bonus, g.effective, g.target, Math.max(0, g.owe), result(g.owe), g.pts, '']);
+        lines.push([g.team.name, '隊伍小計', g.workdays, g.recorded, '', g.actual, g.bonus, g.effective, g.target, Math.max(0, g.owe), result(g.owe), g.pts, ...R(g), '']);
       });
       const tot = k => data.reduce((s, g) => s + g[k], 0);
       const allOwe = tot('target') - tot('effective');
-      lines.push(['全體合計', '', tot('workdays'), tot('recorded'), '', tot('actual'), tot('bonus'), tot('effective'), tot('target'), Math.max(0, allOwe), result(allOwe), tot('pts'), '']);
+      lines.push(['全體合計', '', tot('workdays'), tot('recorded'), '', tot('actual'), tot('bonus'), tot('effective'), tot('target'), Math.max(0, allOwe), result(allOwe), tot('pts'), ...R(sumResults(data)), '']);
       lines.push([]);
       lines.push(['【每日明細】']);
-      lines.push(['日期', '星期', '戰隊', '隊員', '實際通時', '通時加計', '總通時', '通時得分', '備註', '小組當日總通時', '小組責任額', '小組結果']);
+      lines.push(['日期', '星期', '戰隊', '隊員', '實際通時', '通時加計', '總通時', '通時得分', 'DEMO', '成交', '線上出席', '實體出席', '總出席', '備註', '小組當日總通時', '小組責任額', '小組結果']);
       mr.dates.forEach((d, di) => {
         const wd = '週' + WEEKDAY_ZH[new Date(d + 'T12:00:00').getDay()];
         data.forEach(g => {
@@ -5040,7 +5064,9 @@ function doPost(e) {
             if (!r) return; // 這天不在本隊
             const rec = r.callMinutes !== null && !r.leave;
             const note = r.leave ? '請假' : !rec ? '未登記' : [r.callNote, (r.metrics?.deal || 0) > 0 ? '當日成交' : ''].filter(Boolean).join('、');
-            lines.push([d, wd, g.team.name, m.member.name, rec ? r.callMinutes : '', rec ? r.callBonus : '', rec ? r.callEffective : '', rec ? r.callPts : '', note,
+            const mt = r.metrics || {};
+            lines.push([d, wd, g.team.name, m.member.name, rec ? r.callMinutes : '', rec ? r.callBonus : '', rec ? r.callEffective : '', rec ? r.callPts : '',
+              mt.demo || 0, mt.deal || 0, mt.attendOnline || 0, mt.attendOffline || 0, (mt.attendOnline || 0) + (mt.attendOffline || 0), note,
               g.perDayTeam[di] === null ? '' : g.perDayTeam[di], cs.target, teamRes]);
           });
         });
