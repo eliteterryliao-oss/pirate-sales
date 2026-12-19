@@ -682,18 +682,20 @@
       <div class="flex flex-wrap items-center justify-between mb-4 gap-3">
         <div>
           <h2 class="text-lg font-bold text-violet-200 flex items-center gap-2">📞 通時紀錄</h2>
-          <p class="text-xs text-slate-400">每位隊員的實際通時、通時加計（Demo×60、邀約×30）、總通時，以及隊伍與全體合計。每週以<b class="text-violet-200">週二～週六</b>計算。</p>
+          <p class="text-xs text-slate-400">每位隊員的實際通時、通時加計（Demo×60、邀約×30）、總通時，以及隊伍與全體合計。每週、本月都以<b class="text-violet-200">週二～週六</b>為上班日計算。</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <div class="flex rounded-lg overflow-hidden border border-violet-500/40 text-xs font-bold">
             <button type="button" id="callModeDay" onclick="setCallLogMode('day')" class="px-3 py-1.5">每日</button>
             <button type="button" id="callModeWeek" onclick="setCallLogMode('week')" class="px-3 py-1.5">每週</button>
+            <button type="button" id="callModeMonth" onclick="setCallLogMode('month')" class="px-3 py-1.5">本月</button>
           </div>
           <button type="button" onclick="shiftCallLog(-1)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs text-slate-200" title="上一段">◀</button>
           <input type="date" id="callLogDate" onchange="renderCallLog()" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200">
+          <input type="month" id="callLogMonth" onchange="if (this.value) { document.getElementById('callLogDate').value = this.value + '-01'; renderCallLog(); }" class="hidden bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200">
           <button type="button" onclick="shiftCallLog(1)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs text-slate-200" title="下一段">▶</button>
-          <button type="button" onclick="document.getElementById('callLogDate').value = localDateStr(); renderCallLog();" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-violet-500/30 rounded-lg text-xs text-violet-200 font-bold">本日／本週</button>
-          <button type="button" onclick="exportCallLogCsv()" class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 rounded-lg text-xs text-white font-bold">匯出通時</button>
+          <button type="button" onclick="document.getElementById('callLogDate').value = localDateStr(); renderCallLog();" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-violet-500/30 rounded-lg text-xs text-violet-200 font-bold">回到今天</button>
+          <button type="button" id="callLogExportBtn" onclick="exportCallLogCsv()" class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 rounded-lg text-xs text-white font-bold">匯出通時</button>
         </div>
       </div>
       <div id="callLogTitle" class="text-sm font-bold text-violet-100 mb-2"></div>
@@ -4777,6 +4779,18 @@ function doPost(e) {
       return { start: dates[0], end: dates[4], dates };
     }
 
+    // 本月：該月所有週二～週六
+    function callMonthRange(dateStr) {
+      const [y, m] = dateStr.split('-').map(Number);
+      const last = new Date(y, m, 0).getDate();
+      const dates = [];
+      for (let d = 1; d <= last; d++) { const x = new Date(y, m - 1, d, 12); const w = x.getDay(); if (w >= 2 && w <= 6) dates.push(localDateStr(x)); }
+      const weeks = [];
+      dates.forEach((d, i) => { const k = callWeekRange(d).start; let w = weeks.find(x => x.key === k); if (!w) { w = { key: k, idx: [] }; weeks.push(w); } w.idx.push(i); });
+      weeks.forEach(w => { w.from = dates[w.idx[0]]; w.to = dates[w.idx[w.idx.length - 1]]; });
+      return { y, m, dates, weeks };
+    }
+
     function setCallLogMode(mode) {
       callLogMode = mode;
       renderCallLog();
@@ -4785,7 +4799,9 @@ function doPost(e) {
     function shiftCallLog(dir) {
       const inp = document.getElementById('callLogDate');
       const dt = new Date((inp.value || localDateStr()) + 'T12:00:00');
-      if (callLogMode === 'week') {
+      if (callLogMode === 'month') {
+        dt.setDate(1); dt.setMonth(dt.getMonth() + dir);
+      } else if (callLogMode === 'week') {
         const wk = callWeekRange(localDateStr(dt));
         dt.setTime(new Date(wk.start + 'T12:00:00').getTime());
         dt.setDate(dt.getDate() + dir * 7);
@@ -4834,6 +4850,12 @@ function doPost(e) {
       if (!inp.value) inp.value = localDateStr();
       document.getElementById('callModeDay').className = `px-3 py-1.5 ${callLogMode === 'day' ? 'bg-violet-600 text-white' : 'bg-slate-900 text-violet-200 hover:bg-slate-800'}`;
       document.getElementById('callModeWeek').className = `px-3 py-1.5 ${callLogMode === 'week' ? 'bg-violet-600 text-white' : 'bg-slate-900 text-violet-200 hover:bg-slate-800'}`;
+      document.getElementById('callModeMonth').className = `px-3 py-1.5 ${callLogMode === 'month' ? 'bg-violet-600 text-white' : 'bg-slate-900 text-violet-200 hover:bg-slate-800'}`;
+      const monthInp = document.getElementById('callLogMonth');
+      if (monthInp) { monthInp.classList.toggle('hidden', callLogMode !== 'month'); monthInp.value = inp.value.slice(0, 7); }
+      inp.classList.toggle('hidden', callLogMode === 'month');
+      const exBtn = document.getElementById('callLogExportBtn');
+      if (exBtn) exBtn.textContent = callLogMode === 'month' ? '⬇ 下載本月通時報表' : '匯出通時';
       const body = document.getElementById('callLogBody');
       const foot = document.getElementById('callLogFoot');
       const ptsCls = v => v > 0 ? 'text-violet-300' : v < 0 ? 'text-rose-300' : 'text-slate-500';
@@ -4875,6 +4897,48 @@ function doPost(e) {
       }
 
       // 每週（週二～週六）
+      if (callLogMode === 'month') {
+        const mr = callMonthRange(inp.value);
+        const data = collectCallData(mr.dates);
+        const md = s => s.slice(5).replace('-', '/');
+        const wkSum = (perDay, w) => { const rs = w.idx.map(i => perDay[i]).filter(r => r && r.callMinutes !== null && !r.leave); return rs.length ? rs.reduce((s, r) => s + r.callEffective, 0) : null; };
+        const wkHas = (perDay, w) => w.idx.some(i => perDay[i]);
+        document.getElementById('callLogTitle').textContent = `${mr.y} 年 ${mr.m} 月通時（${mr.dates.length} 個上班日：週二～週六）`;
+        head.innerHTML = `<tr><th class="py-3 px-3">戰隊</th><th class="py-3 px-2">隊員</th>
+          ${mr.weeks.map((w, i) => `<th class="py-3 px-2 text-right">第 ${i + 1} 週<div class="text-[10px] font-normal text-slate-400">${md(w.from)}～${md(w.to)}</div></th>`).join('')}
+          <th class="py-3 px-3 text-right border-l border-slate-700">月實際通時</th><th class="py-3 px-3 text-right">月通時加計</th><th class="py-3 px-3 text-right">月總通時</th><th class="py-3 px-3 text-right border-l border-slate-700" title="上班日 × ${CALL_QUOTA} 分（請假日不計）">本月通時目標</th><th class="py-3 px-3 text-right" title="本月通時目標 − 月總通時">本月欠通時數</th><th class="py-3 px-3 text-right">月通時得分</th></tr>`;
+        body.innerHTML = data.map(g => g.members.map((m, i) => `<tr class="hover:bg-slate-800/40">
+            ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800" style="width:120px;max-width:120px;white-space:normal;word-break:break-word">${dot(g.team)}${escapeHtml(g.team.name)}</td>` : ''}
+            <td class="py-2 px-2 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}" style="min-width:90px">${escapeHtml(m.member.name)}${swapTagHtml(g.team.id, m.member, mr.dates[0], mr.dates[mr.dates.length - 1])}</td>
+            ${mr.weeks.map(w => wkHas(m.perDay, w) ? `<td class="py-2 px-2 text-right font-mono ${wkSum(m.perDay, w) !== null ? 'text-violet-200' : 'text-slate-600'}">${fmtMin(wkSum(m.perDay, w))}</td>` : `<td class="py-2 px-2 text-right text-[10px] text-slate-600" title="這週不在本隊">不在隊</td>`).join('')}
+            <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(m.actual)}</td>
+            <td class="py-2 px-3 text-right font-mono">${fmtMin(m.bonus)}</td>
+            <td class="py-2 px-3 text-right font-mono font-bold text-violet-200">${fmtMin(m.effective)}</td>
+            <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(m.target)}<div class="text-[9px] text-slate-500 font-sans">${m.workdays} 天 × ${CALL_QUOTA}</div></td>
+            ${oweCell(m.owe, true)}
+            <td class="py-2 px-3 text-right font-mono font-bold ${ptsCls(m.pts)}">${fmtSigned(m.pts)}</td>
+          </tr>`).join('') + `<tr class="bg-violet-950/40 border-b-2 border-slate-700/70 font-bold">
+            <td class="py-2 px-3 text-violet-200">隊伍小計</td>
+            ${mr.weeks.map(w => { const vs = w.idx.map(i => g.perDayTeam[i]).filter(v => v !== null); return `<td class="py-2 px-2 text-right font-mono">${fmtMin(vs.length ? vs.reduce((s, v) => s + v, 0) : null)}</td>`; }).join('')}
+            <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(g.actual)}</td>
+            <td class="py-2 px-3 text-right font-mono">${fmtMin(g.bonus)}</td>
+            <td class="py-2 px-3 text-right font-mono text-violet-100">${fmtMin(g.effective)}</td>
+            <td class="py-2 px-3 text-right font-mono border-l border-slate-700">${fmtMin(g.target)}</td>
+            ${oweCell(g.owe)}
+            <td class="py-2 px-3 text-right font-mono ${ptsCls(g.pts)}">${fmtSigned(g.pts)}</td>
+          </tr>`).join('');
+        const tot = k => data.reduce((s, g) => s + g[k], 0);
+        foot.innerHTML = `<tr class="bg-violet-900/50 text-violet-50 font-black text-sm">
+          <td class="py-3 px-3" colspan="2">全體合計</td>
+          ${mr.weeks.map(w => { const vs = data.flatMap(g => w.idx.map(i => g.perDayTeam[i])).filter(v => v !== null); return `<td class="py-3 px-2 text-right font-mono">${fmtMin(vs.length ? vs.reduce((s, v) => s + v, 0) : null)}</td>`; }).join('')}
+          <td class="py-3 px-3 text-right font-mono border-l border-slate-700">${fmtMin(tot('actual'))}</td>
+          <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('bonus'))}</td>
+          <td class="py-3 px-3 text-right font-mono">${fmtMin(tot('effective'))}<div class="text-[10px] font-normal text-violet-200">${fmtHM(tot('effective'))}</div></td>
+          <td class="py-3 px-3 text-right font-mono border-l border-slate-700">${fmtMin(tot('target'))}</td>
+          ${oweCell(tot('target') - tot('effective'))}
+          <td class="py-3 px-3 text-right font-mono">${fmtSigned(tot('pts'))}</td></tr>`;
+        return;
+      }
       const wk = callWeekRange(inp.value);
       const data = collectCallData(wk.dates);
       const md = s => s.slice(5).replace('-', '/');
@@ -4926,12 +4990,66 @@ function doPost(e) {
       return `<td class="py-2 px-3 text-right font-mono ${bold ? 'font-bold' : ''} ${cls}">${fmtMin(v)}<div class="text-[9px] font-sans font-normal">${v > 0 ? '還欠' : v < 0 ? '✓ 超出 ' + fmtMin(-v) : '✓ 剛好達標'}</div></td>`;
     }
 
+    function csvDownload(lines, filename) {
+      const csv = '\ufeff' + lines.map(row => row.map(v => { const s = String(v === null || v === undefined ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\r\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+
+    // 本月通時報表：總表（每人本月結果）＋每日明細，Excel 可直接開
+    function exportMonthCallReport(dateStr) {
+      const mr = callMonthRange(dateStr);
+      const data = collectCallData(mr.dates);
+      const lines = [];
+      lines.push([`開封奪寶戰 ${mr.y} 年 ${mr.m} 月通時報表`]);
+      lines.push([`上班日：週二～週六，共 ${mr.dates.length} 天；每日責任額 ${CALL_QUOTA} 分；匯出時間 ${new Date().toLocaleString('zh-TW')}`]);
+      lines.push([]);
+      lines.push(['【本月總表】']);
+      lines.push(['戰隊', '隊員', '上班日數', '已登記天數', '請假天數', '實際通時', '通時加計', '總通時', '本月通時目標', '本月欠通時數', '結果', '通時得分合計', '換隊紀錄']);
+      const result = owe => owe <= 0 ? (owe < 0 ? `達標（超出 ${-owe}）` : '達標') : `未達標（欠 ${owe}）`;
+      const swapTxt = (teamId, m) => swapTagHtml(teamId, m, mr.dates[0], mr.dates[mr.dates.length - 1]).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      data.forEach(g => {
+        g.members.forEach(m => {
+          const leaves = m.perDay.filter(r => r && r.leave).length;
+          lines.push([g.team.name, m.member.name, m.workdays, m.recorded, leaves, m.actual, m.bonus, m.effective, m.target, Math.max(0, m.owe), result(m.owe), m.pts, swapTxt(g.team.id, m.member)]);
+        });
+        lines.push([g.team.name, '隊伍小計', g.workdays, g.recorded, '', g.actual, g.bonus, g.effective, g.target, Math.max(0, g.owe), result(g.owe), g.pts, '']);
+      });
+      const tot = k => data.reduce((s, g) => s + g[k], 0);
+      const allOwe = tot('target') - tot('effective');
+      lines.push(['全體合計', '', tot('workdays'), tot('recorded'), '', tot('actual'), tot('bonus'), tot('effective'), tot('target'), Math.max(0, allOwe), result(allOwe), tot('pts'), '']);
+      lines.push([]);
+      lines.push(['【每日明細】']);
+      lines.push(['日期', '星期', '戰隊', '隊員', '實際通時', '通時加計', '總通時', '通時得分', '備註', '小組當日總通時', '小組責任額', '小組結果']);
+      mr.dates.forEach((d, di) => {
+        const wd = '週' + WEEKDAY_ZH[new Date(d + 'T12:00:00').getDay()];
+        data.forEach(g => {
+          const cs = g.days[di].callSummary;
+          const teamRes = cs.rest ? '週日週一不計' : !cs.anyRecorded ? '未登記' : cs.met ? '達標（個人不扣分）' : '未達標';
+          g.members.forEach(m => {
+            const r = m.perDay[di];
+            if (!r) return; // 這天不在本隊
+            const rec = r.callMinutes !== null && !r.leave;
+            const note = r.leave ? '請假' : !rec ? '未登記' : [r.callNote, (r.metrics?.deal || 0) > 0 ? '當日成交' : ''].filter(Boolean).join('、');
+            lines.push([d, wd, g.team.name, m.member.name, rec ? r.callMinutes : '', rec ? r.callBonus : '', rec ? r.callEffective : '', rec ? r.callPts : '', note,
+              g.perDayTeam[di] === null ? '' : g.perDayTeam[di], cs.target, teamRes]);
+          });
+        });
+      });
+      csvDownload(lines, `通時報表_${mr.y}-${String(mr.m).padStart(2, '0')}.csv`);
+      showToast(`📊 已下載 ${mr.m} 月通時報表`, 'success');
+    }
+
     function exportCallLogCsv() {
       const inp = document.getElementById('callLogDate');
-      const dates = callLogMode === 'week' ? callWeekRange(inp.value || localDateStr()).dates : [inp.value || localDateStr()];
+      if (callLogMode === 'month') { exportMonthCallReport(inp.value || localDateStr()); return; }
+      const dates = callLogMode === 'month' ? callMonthRange(inp.value || localDateStr()).dates : callLogMode === 'week' ? callWeekRange(inp.value || localDateStr()).dates : [inp.value || localDateStr()];
       const data = collectCallData(dates);
-      const header = ['戰隊', '隊員', ...dates.map(dd => `${dd} 總通時`), '實際通時合計', '通時加計合計', '總通時合計', ...(callLogMode === 'week' ? ['上班日數', '當週通時目標', '當週欠通時數'] : []), '通時得分合計', '已登記天數'];
-      const wkCols = o => callLogMode === 'week' ? [o.workdays, o.target, o.owe] : [];
+      const span = callLogMode === 'month' ? '本月' : '當週';
+      const header = ['戰隊', '隊員', ...dates.map(dd => `${dd} 總通時`), '實際通時合計', '通時加計合計', '總通時合計', ...(callLogMode !== 'day' ? ['上班日數', `${span}通時目標`, `${span}欠通時數`] : []), '通時得分合計', '已登記天數'];
+      const wkCols = o => callLogMode !== 'day' ? [o.workdays, o.target, o.owe] : [];
       const lines = [header];
       data.forEach(g => {
         g.members.forEach(m => lines.push([g.team.name, m.member.name,
@@ -4943,7 +5061,7 @@ function doPost(e) {
       const csv = '﻿' + lines.map(row => row.map(v => { const s = String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\r\n');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-      a.download = callLogMode === 'week' ? `每週通時_${dates[0]}_至_${dates[dates.length - 1]}.csv` : `每日通時_${dates[0]}.csv`;
+      a.download = callLogMode === 'month' ? `每月通時_${dates[0].slice(0, 7)}.csv` : callLogMode === 'week' ? `每週通時_${dates[0]}_至_${dates[dates.length - 1]}.csv` : `每日通時_${dates[0]}.csv`;
       document.body.appendChild(a); a.click(); a.remove();
       showToast('📊 已匯出通時紀錄', 'success');
     }
