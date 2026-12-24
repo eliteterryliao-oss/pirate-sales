@@ -350,6 +350,10 @@
           <i class="fa-solid fa-trophy"></i>
           <span>本月賞罰</span>
         </button>
+        <button onclick="openBoostModal()" class="admin-only flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 font-bold px-3 py-2 rounded-xl transition text-xs sm:text-sm" title="設定加倍活動">
+          <i class="fa-solid fa-bolt"></i>
+          <span>倍率活動</span>
+        </button>
         <button onclick="openMarqueeModal()" class="admin-only flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 font-bold px-3 py-2 rounded-xl transition text-xs sm:text-sm" title="編輯跑馬燈公告">
           <i class="fa-solid fa-bullhorn"></i>
           <span>公告</span>
@@ -541,7 +545,7 @@
         </h2>
         <select id="cardLogTeam" onchange="renderCardUseLog()" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"></select>
       </div>
-      <p class="text-xs text-slate-300 mb-3">誰在哪一天用了什麼卡、結果如何（含已預約、今日生效、已生效）。</p>
+      <p class="text-xs text-slate-300 mb-3">誰在哪一天用了什麼卡、結果如何。同一天的卡依<b class="text-amber-200">使用時間先後</b>生效（#1 最先），例如免死金牌會先擋下較早使用的那張卡。</p>
       <div id="cardUseLog" class="space-y-2 max-h-[500px] overflow-y-auto pr-1"></div>
     </section>
 
@@ -1254,6 +1258,48 @@
     </div>
   </div>
 
+  <div id="boostModal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm hidden flex items-center justify-center p-3 overflow-y-auto">
+    <div class="bg-ocean-900 border-2 border-amber-600/50 rounded-2xl w-full max-w-2xl shadow-2xl relative my-auto">
+      <div class="p-4 sm:p-5 border-b border-amber-600/30 flex items-center justify-between bg-ocean-950/80 rounded-t-2xl">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center border border-amber-500/40"><i class="fa-solid fa-bolt text-lg"></i></div>
+          <div>
+            <h3 class="text-base sm:text-lg font-bold text-amber-300">倍率活動</h3>
+            <p class="text-xs text-slate-400">指定日期或區間、全部或特定戰隊，分數自動乘上倍率</p>
+          </div>
+        </div>
+        <button onclick="closeBoostModal()" class="text-slate-400 hover:text-white p-2"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <div class="p-4 sm:p-6 space-y-4 text-xs">
+        <div class="bg-slate-900/60 border border-slate-700 rounded-xl p-4 space-y-3">
+          <div class="font-bold text-amber-200 text-sm">＋ 新增活動</div>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block"><span class="text-slate-300">開始日期</span><input type="date" id="boostFrom" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white"></label>
+            <label class="block"><span class="text-slate-300">結束日期（單日就選同一天）</span><input type="date" id="boostTo" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white"></label>
+            <label class="block"><span class="text-slate-300">倍率</span><input type="number" id="boostMult" step="0.1" min="0.1" max="10" value="1.5" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono"></label>
+            <label class="block"><span class="text-slate-300">活動名稱（會顯示在戰績上）</span><input type="text" id="boostNote" maxlength="20" placeholder="例如：年終衝刺" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white"></label>
+          </div>
+          <label class="block"><span class="text-slate-300">乘在哪些分數上</span>
+            <select id="boostScope" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white">
+              <option value="demoDeal">DEMO＋成交分數</option>
+              <option value="metrics">全部指標分（邀約、出席、DEMO、成交）</option>
+              <option value="final">當日總結算（含通時、扣分）</option>
+            </select>
+          </label>
+          <div>
+            <span class="text-slate-300">適用戰隊</span>
+            <div id="boostTeams" class="mt-1 flex flex-wrap gap-2"></div>
+          </div>
+          <div class="flex justify-end"><button onclick="addBoostEvent()" class="px-5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl font-bold">新增活動</button></div>
+        </div>
+        <div>
+          <div class="font-bold text-amber-200 text-sm mb-2">目前的活動</div>
+          <div id="boostList" class="space-y-2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ======================================================== -->
   <!-- MODAL 7: GOOGLE 試算表永久安全直連設定 (GOOGLE SHEETS SYNC MODAL) -->
   <!-- ======================================================== -->
@@ -1908,6 +1954,8 @@
     }
 
     function normalizeState() {
+      // 舊卡補上使用時間（以當初預約時的更新時間為準），之後狀態改變也不會影響順序
+      (cardsInventory || []).forEach(c => { if (c && c.status === 'scheduled' && c.scheduledDate && !c.usedAt) c.usedAt = c.swapUsedAt || c.diceRolledAt || c.updatedAt; });
       teams.forEach(t => {
         if (!Array.isArray(t.members) || t.members.length === 0) {
           t.members = [
@@ -1952,7 +2000,7 @@
     }
 
     function getStateSnapshot() {
-      return { teams, scoreLogs, cardsInventory, penaltyLogs, marqueeText, goalPoints, autoDrawSince, weatherSince, weatherOverrides, weatherNotice, monthlyBoard, holidays, seasonStamp, archivedTeams, drawPerPerson, shopConfig, coinLedger, coinEpoch, deletedIds, appVer: APP_DATA_VER, updatedAt: new Date().toISOString() };
+      return { teams, scoreLogs, cardsInventory, penaltyLogs, marqueeText, goalPoints, autoDrawSince, weatherSince, weatherOverrides, weatherNotice, monthlyBoard, holidays, seasonStamp, archivedTeams, drawPerPerson, shopConfig, coinLedger, coinEpoch, deletedIds, boostEvents, appVer: APP_DATA_VER, updatedAt: new Date().toISOString() };
     }
 
     function adoptState(data) {
@@ -1976,6 +2024,7 @@
       if (data.shopConfig) shopConfig = parseMaybe(data.shopConfig);
       if (data.coinLedger) coinLedger = parseMaybe(data.coinLedger) || [];
       if (typeof data.coinEpoch === 'string') coinEpoch = data.coinEpoch;
+      if (Array.isArray(parseMaybe(data.boostEvents))) boostEvents = parseMaybe(data.boostEvents);
       if (data.deletedIds && typeof data.deletedIds === 'object') deletedIds = { ...parseMaybe(data.deletedIds) };
       normalizeState();
     }
@@ -2373,6 +2422,11 @@
     const SWAP_POOL_NAMES = 'Yuto、DaiSuke、Vince、Viber';
     const isPoolSwap = c => !(c.targetTeamId && c.swapMemberKey); // 舊卡（已指定對象與隊員）照舊規則
 
+    // ===== 卡牌生效順序：依隊伍「使用（預約）卡片的時間」先後決定，同一天先用的先生效 =====
+    const cardUseTime = c => String(c.usedAt || c.swapUsedAt || c.diceRolledAt || c.updatedAt || '');
+    const cardOrderKey = c => `${c.scheduledDate || ''}|${cardUseTime(c)}|${c.instanceId}`;
+    const byCardOrder = (a, b) => cardOrderKey(a).localeCompare(cardOrderKey(b));
+
     // ===== 聖誕隱藏卡 =====
     // 麋鹿雪橇：名次在使用日當天（依前一天的累積總分）由管理員／船隊裝置結算後記在卡上（sledRank）
     const sledRoll = c => seededRandom('pq-sled-v1:' + c.instanceId)();
@@ -2427,6 +2481,14 @@
     // ===== 朗姆酒同盟 vs 免死金牌：被結盟的一方手上有金牌 → 自動擋下（兩張卡都用掉）=====
     const ALLY_SHIELD_SINCE = '2026-12-18';
     const CARD_AUTO_SINCE = '2026-12-19';
+    // 倍率活動（管理員設定）：{ id, from, to, mult, teams: [] 代表全部, scope: 'demoDeal' | 'metrics' | 'final', note }
+    const DEFAULT_BOOST_EVENTS = [{ id: 'xmas-1225', from: '2026-12-25', to: '2026-12-25', mult: 1.5, teams: [], scope: 'demoDeal', note: '聖誕衝刺' }];
+    let boostEvents = DEFAULT_BOOST_EVENTS.map(e => ({ ...e }));
+    const BOOST_SCOPE_LABEL = { demoDeal: 'DEMO＋成交分數', metrics: '全部指標分（邀約、出席、DEMO、成交）', final: '當日總結算（含通時、扣分）' };
+    function boostEventsFor(teamId, date) {
+      return (boostEvents || []).filter(e => e && date >= e.from && date <= (e.to || e.from) && Number(e.mult) > 0 &&
+        (!e.teams || !e.teams.length || e.teams.includes(teamId)));
+    }
     const TAILWIND_AUTO_SINCE = '2026-01-01'; // 順風滿帆：所有使用日都自動結算
     const shieldableCard = c => (c.cardId === 'C2' && c.scheduledDate >= ALLY_SHIELD_SINCE) || (c.cardId === 'C3' && c.scheduledDate >= CARD_AUTO_SINCE);
     let shieldPlanCache = { key: '', plan: null };
@@ -2438,13 +2500,13 @@
     // 回傳 { 同盟卡ID: { id: 金牌ID 或 null, settled } }，只列出被擋下的
     function allyShieldPlan() {
       const key = localDateStr() + JSON.stringify(cardsInventory.filter(c => ['C2', 'C3', 'C5', 'C10'].includes(c.cardId))
-        .map(c => [c.instanceId, c.teamId, c.status, c.scheduledDate, c.targetTeamId, c.dateDrawn, c.consumedBy, c.sledRank, c.sledBlocked]));
+        .map(c => [c.instanceId, c.teamId, c.status, c.scheduledDate, c.targetTeamId, c.dateDrawn, c.consumedBy, c.sledRank, c.sledBlocked, cardUseTime(c)]));
       if (shieldPlanCache.key === key) return shieldPlanCache.plan;
       const plan = {};
       const taken = new Set(cardsInventory.filter(x => x.cardId === 'C5' && x.consumedBy).map(x => x.instanceId));
       cardsInventory
         .filter(c => shieldableCard(c) && c.targetTeamId && c.targetTeamId !== c.teamId && (c.status === 'scheduled' || c.status === 'used'))
-        .sort((a, b) => (a.scheduledDate + a.instanceId).localeCompare(b.scheduledDate + b.instanceId))
+        .sort(byCardOrder)
         .forEach(c => {
           const D = c.scheduledDate, tg = c.targetTeamId;
           const linked = cardsInventory.find(x => x.cardId === 'C5' && x.teamId === tg && x.consumedBy === c.instanceId);
@@ -2471,7 +2533,7 @@
     function raidAdjust(team, date, core) {
       const plan = allyShieldPlan();
       const raids = cardsInventory.filter(c => c.cardId === 'C3' && c.targetTeamId === team.id && c.scheduledDate === date &&
-        date >= CARD_AUTO_SINCE && (c.status === 'scheduled' || c.status === 'used'));
+        date >= CARD_AUTO_SINCE && (c.status === 'scheduled' || c.status === 'used')).sort(byCardOrder);
       let delta = 0; const notes = [];
       raids.forEach(c => {
         const from = teams.find(t => t.id === c.teamId);
@@ -2517,8 +2579,8 @@
     function resolveSwaps() {
       const swapCards = cardsInventory
         .filter(c => c.cardId === 'C4' && c.scheduledDate && (isPoolSwap(c) || (c.targetTeamId && c.swapMemberKey)) && (c.status === 'scheduled' || c.status === 'used'))
-        .sort((a, b) => (a.scheduledDate + a.instanceId).localeCompare(b.scheduledDate + b.instanceId));
-      const key = localDateStr() + JSON.stringify(swapCards.map(c => [c.instanceId, c.teamId, c.scheduledDate, c.targetTeamId, c.swapMemberKey, c.status]))
+        .sort(byCardOrder);
+      const key = localDateStr() + JSON.stringify(swapCards.map(c => [c.instanceId, c.teamId, c.scheduledDate, c.targetTeamId, c.swapMemberKey, c.status, cardUseTime(c)]))
         + JSON.stringify(teams.map(t => [t.id, t.members])) + JSON.stringify(cardsInventory.filter(c => ['C2', 'C3', 'C5', 'C10'].includes(c.cardId)).map(c => [c.instanceId, c.teamId, c.scheduledDate, c.status, c.dateDrawn, c.consumedBy, c.targetTeamId, c.sledRank, c.sledBlocked]));
       if (swapCache.key === key) return swapCache.value;
 
@@ -2754,6 +2816,9 @@
       const callRest = isCallRestDay(date);
       const tailCards = date >= TAILWIND_AUTO_SINCE ? cardsInventory.filter(c => c.cardId === 'C1' && c.teamId === team.id && c.scheduledDate === date && (c.status === 'scheduled' || c.status === 'used')).length : 0;
       const tailMult = Math.pow(2, tailCards);
+      const evs = boostEventsFor(team.id, date);
+      const evMult = sc => evs.filter(e => e.scope === sc).reduce((m, e) => m * Number(e.mult), 1);
+      const boostMult = evMult('demoDeal'), metricsMult = evMult('metrics'), finalMult = evMult('final');
       const members = membersOnDate(team, date, dayLogs).map(m => {
         const metrics = {};
         METRIC_KEYS.forEach(k => metrics[k] = dayLogs.reduce((s, l) => s + (Number(l.members?.[m.id]?.[k]) || 0), 0));
@@ -2765,19 +2830,22 @@
         const pens = dayPens.filter(p => p.member === m.id);
         const weatherBonus = (eff.demoBonus || 0) * metrics.demo;
         const tailBonus = metrics.demo * 2 * (tailMult - 1); // 順風滿帆：Demo 分數翻倍（多張相乘）
+        const ddPts = metrics.demo * 2 * tailMult + metrics.deal * 5; // Demo（含順風滿帆）＋成交
+        const allPts = calculateMemberPoints(metrics) + tailBonus;
+        const boostBonus = Math.round((ddPts * (boostMult - 1) + (allPts + ddPts * (boostMult - 1)) * (metricsMult - 1)) * 100) / 100; // 倍率活動
         const rec = memberRecord(m.gkey || gkeyOf(team.id, m.id));
         const newbie = !!(rec && rec.callPenaltyFrom && date < rec.callPenaltyFrom);
         const callEffective = callMinutes === null ? null : callMinutes + callBonusOf(metrics);
         return {
           member: m, metrics, leave, newbie,
-          points: calculateMemberPoints(metrics) + weatherBonus + tailBonus,
-          weatherBonus, tailBonus,
+          points: calculateMemberPoints(metrics) + weatherBonus + tailBonus + boostBonus,
+          weatherBonus, tailBonus, boostBonus,
           contributed: hasMemberContributed(metrics),
           callMinutes,
           callBonus: callBonusOf(metrics),
           callEffective,
           callPtsRaw: leave ? 0 : callTimePoints(callEffective),
-          callPts: 0, callNote: leave ? '請假' : callRest ? '週日週一不計' : '',
+          callPts: 0, callNote: leave ? '請假' : callRest ? `${restLabel(date)}不計` : '',
           penalty: pens.reduce((s, p) => s + (Number(p.points) || 0), 0) * (eff.lateMult || 1),
           lateMinutes: pens.reduce((s, p) => s + (Number(p.minutes) || 0), 0)
         };
@@ -2818,14 +2886,20 @@
       const gamble = gamblerOn(team.id, date);
       const sled = sledOn(team.id, date);
       const tailDemos = members.reduce((s, r) => s + (r.metrics.demo || 0), 0);
+      const boostSum = Math.round(members.reduce((s, r) => s + r.boostBonus, 0) * 10) / 10;
+      const boostNote = evs.map(e => `⚡ ${e.note || '倍率活動'}：${e.scope === 'demoDeal' ? 'DEMO／成交' : e.scope === 'metrics' ? '指標分' : '當日結算'} ×${e.mult}`).join('　') + (boostSum && evs.length ? `（+${boostSum}）` : '');
       const tailNote = tailCards ? `⛵ 順風滿帆${tailCards > 1 ? ' ×' + tailCards + ' 張' : ''}：Demo 每場 ${2 * tailMult} 點（+${tailDemos * 2 * (tailMult - 1)}）` : '';
-      const final = Math.round((boosted + callTotal - penalty) * gamble.mult * sled.mult * 10) / 10;
+      const final = Math.round((boosted + callTotal - penalty) * gamble.mult * sled.mult * finalMult * 10) / 10;
       return { team, date, members, base, combo, boosted, callTotal, penalty, final, hasEntry: dayLogs.length > 0, logs: dayLogs,
-               weather: wx.w, weatherEff: wx.eff, weatherNote: wx.note, holiday, callSummary, gambleMult: gamble.mult, gambleNote: [tailNote, gamble.note, sled.note].filter(Boolean).join('　') };
+               weather: wx.w, weatherEff: wx.eff, weatherNote: wx.note, holiday, callSummary, gambleMult: gamble.mult, gambleNote: [boostNote, tailNote, gamble.note, sled.note].filter(Boolean).join('　') };
     }
 
     // 週日（0）、週一（1）為通時休息日：通時不列入計分
-    function isCallRestDay(date) { const d = new Date(date + 'T12:00:00').getDay(); return d === 0 || d === 1; }
+    // 公司放假日（全員休假）：不算上班日，通時不加分、不扣分，也不列入週／月通時目標
+    const COMPANY_OFF_DAYS = ['2026-12-26'];
+    const isCompanyOffDay = date => COMPANY_OFF_DAYS.includes(date);
+    function isCallRestDay(date) { const d = new Date(date + 'T12:00:00').getDay(); return d === 0 || d === 1 || isCompanyOffDay(date); }
+    const restLabel = date => isCompanyOffDay(date) ? '公司放假' : '週日週一';
     function isHoliday(date) { return Array.isArray(holidays) && holidays.includes(date); }
 
     function holidayChip(date) {
@@ -3318,8 +3392,13 @@
       const today = localDateStr();
       const list = cardsInventory
         .filter(c => (c.status === 'scheduled' || c.status === 'used') && c.scheduledDate && teams.some(t => t.id === c.teamId) && (!sel.value || c.teamId === sel.value))
-        .sort((a, b) => (b.scheduledDate + (b.updatedAt || '')).localeCompare(a.scheduledDate + (a.updatedAt || '')))
+        .sort((a, b) => b.scheduledDate.localeCompare(a.scheduledDate) || byCardOrder(a, b))
         .slice(0, 150);
+      // 同一天所有隊伍的生效順序（#1 先生效）
+      const orderNo = {};
+      const byDate = {};
+      cardsInventory.filter(c => (c.status === 'scheduled' || c.status === 'used') && c.scheduledDate && !c.consumedBy && teams.some(t => t.id === c.teamId))
+        .sort(byCardOrder).forEach(c => { byDate[c.scheduledDate] = (byDate[c.scheduledDate] || 0) + 1; orderNo[c.instanceId] = byDate[c.scheduledDate]; });
       if (!list.length) { box.innerHTML = '<div class="text-center py-6 text-slate-500 text-xs">目前還沒有使用過的卡牌</div>'; return; }
       const toneColor = { good: '#6ee7b7', bad: '#fda4af', info: '#fcd34d', muted: '#94a3b8' };
       box.innerHTML = list.map(c => {
@@ -3333,6 +3412,8 @@
           <div class="flex-1 min-w-0">
             <div class="flex flex-wrap items-center gap-2 text-xs">
               <span class="font-mono text-slate-300">${c.scheduledDate.slice(5).replace('-', '/')}</span>
+              ${orderNo[c.instanceId] ? `<span class="text-[10px] font-black px-1.5 rounded bg-amber-500 text-slate-950" title="同一天依使用時間排序，#1 最先生效">#${orderNo[c.instanceId]}</span>` : ''}
+              ${cardUseTime(c) ? `<span class="text-[10px] text-slate-500" title="使用時間">${new Date(cardUseTime(c)).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} 使用</span>` : ''}
               <span class="font-bold" style="color:${team && team.color ? team.color : '#e2e8f0'}">${escapeHtml(team ? team.name : '')}</span>
               <span class="font-bold text-white">${escapeHtml(def.name)}</span>
               <span class="text-[10px] font-bold px-1.5 rounded border" style="color:${whenColor};border-color:${whenColor}66">${when}</span>
@@ -3721,6 +3802,7 @@
       item.scheduledDate = date;
       item.status = date ? 'scheduled' : (item.status === 'scheduled' ? 'held' : item.status);
       item.updatedAt = new Date().toISOString();
+      if (date) item.usedAt = item.usedAt || item.updatedAt; else delete item.usedAt;
       showToast('已更新卡牌生效日期（管理員不受前一天限制）', 'info');
       renderCardManageTable();
       renderCardStash();
@@ -4738,7 +4820,7 @@ function doPost(e) {
           <td rowspan="${r.count}" class="py-2.5 px-3 text-right font-mono font-bold text-sm align-middle border-l border-slate-800 ${r.teamFinal > 0 ? 'text-amber-300' : r.teamFinal < 0 ? 'text-rose-300' : 'text-slate-500'}">
             ${r.teamFinal.toFixed(1)}
             ${r.earned > 0 ? `<div class="mt-1 text-[10px] font-sans text-rose-300">🎁 ${r.earned} 張</div>` : ''}
-            ${r.callSummary.rest ? `<div class="mt-1 text-[10px] font-sans font-normal text-slate-400">📞 週日週一通時不計分</div>` : r.callSummary.anyRecorded ? `<div class="mt-1 text-[10px] font-sans font-normal ${r.callSummary.met ? 'text-emerald-300' : 'text-rose-300'}">📞 ${r.callSummary.teamTotal}/${r.callSummary.target} 分 ${r.callSummary.met ? '✓達標' : '✗未達標'}</div>` : ''}
+            ${r.callSummary.rest ? `<div class="mt-1 text-[10px] font-sans font-normal text-slate-400">📞 ${restLabel(date)}：通時不計分</div>` : r.callSummary.anyRecorded ? `<div class="mt-1 text-[10px] font-sans font-normal ${r.callSummary.met ? 'text-emerald-300' : 'text-rose-300'}">📞 ${r.callSummary.teamTotal}/${r.callSummary.target} 分 ${r.callSummary.met ? '✓達標' : '✗未達標'}</div>` : ''}
           </td>` : '';
         return `
           <tr class="${zero ? 'bg-slate-950/30' : 'hover:bg-slate-800/40'} ${last ? 'border-b-2 border-slate-700/70' : ''}">
@@ -4850,7 +4932,7 @@ function doPost(e) {
             effective: rec.reduce((s, r) => s + r.callEffective, 0),
             pts: rec.reduce((s, r) => s + r.callPts, 0),
             recorded: rec.length,
-            workdays: m.perDay.filter(r => r && !r.leave).length,
+            workdays: m.perDay.filter((r, di) => r && !r.leave && !isCallRestDay(dates[di])).length,
             ...resultSums(m.perDay) };
         }).map(m => ({ ...m, target: m.workdays * CALL_QUOTA, owe: m.workdays * CALL_QUOTA - m.effective }));
         const sum = k => members.reduce((s, m) => s + m[k], 0);
@@ -4905,7 +4987,7 @@ function doPost(e) {
           </tr>`;
         }).join('') + `<tr class="bg-violet-950/40 border-b-2 border-slate-700/70 font-bold">
             <td class="py-2 px-3 text-violet-200">隊伍小計（${g.recorded}/${g.members.length} 人已登記）
-              ${g.days[0].callSummary.rest ? `<div class="text-[10px] font-normal text-slate-400">📅 週日週一休息日：通時不加分、不扣分</div>` : `<div class="text-[10px] font-normal ${g.days[0].callSummary.met ? 'text-emerald-300' : 'text-rose-300'}">責任額 ${g.days[0].callSummary.target} 分${g.days[0].callSummary.leave ? `（${g.days[0].callSummary.leave} 人請假）` : ''}｜小組 ${g.days[0].callSummary.teamTotal} 分 ${g.days[0].callSummary.anyRecorded ? (g.days[0].callSummary.met ? '✓ 達標，個人不扣分' : '✗ 未達標，個人照扣') : ''}</div>`}</td>
+              ${g.days[0].callSummary.rest ? `<div class="text-[10px] font-normal text-slate-400">📅 ${restLabel(g.days[0].date)}：通時不加分、不扣分</div>` : `<div class="text-[10px] font-normal ${g.days[0].callSummary.met ? 'text-emerald-300' : 'text-rose-300'}">責任額 ${g.days[0].callSummary.target} 分${g.days[0].callSummary.leave ? `（${g.days[0].callSummary.leave} 人請假）` : ''}｜小組 ${g.days[0].callSummary.teamTotal} 分 ${g.days[0].callSummary.anyRecorded ? (g.days[0].callSummary.met ? '✓ 達標，個人不扣分' : '✗ 未達標，個人照扣') : ''}</div>`}</td>
             <td class="py-2 px-2 text-right font-mono">${fmtMin(g.actual)}</td>
             <td class="py-2 px-2 text-right font-mono">${fmtMin(g.bonus)}</td>
             <td class="py-2 px-2 text-right font-mono text-violet-100">${fmtMin(g.effective)}</td>
@@ -4972,13 +5054,14 @@ function doPost(e) {
       const md = s => s.slice(5).replace('-', '/');
       document.getElementById('callLogTitle').textContent = `${md(wk.start)}（二）～ ${md(wk.end)}（六）每週通時`;
       head.innerHTML = `<tr><th class="py-3 px-3">戰隊</th><th class="py-3 px-3">隊員</th>
-        ${wk.dates.map(dd => `<th class="py-3 px-2 text-right ${isHoliday(dd) ? 'text-pink-200' : ''}">${md(dd)}（${WEEKDAY_ZH[new Date(dd + 'T12:00:00').getDay()]}）${isHoliday(dd) ? '🏖️' : ''}</th>`).join('')}
+        ${wk.dates.map(dd => `<th class="py-3 px-2 text-right ${isHoliday(dd) ? 'text-pink-200' : ''}">${md(dd)}（${WEEKDAY_ZH[new Date(dd + 'T12:00:00').getDay()]}）${isHoliday(dd) ? '🏖️' : ''}${isCompanyOffDay(dd) ? '<div class="text-[10px] font-normal text-emerald-300">🎉 公司放假</div>' : ''}</th>`).join('')}
         <th class="py-3 px-2 text-right border-l border-slate-700">週實際通時</th><th class="py-3 px-2 text-right">週通時加計</th><th class="py-3 px-2 text-right">週總通時</th><th class="py-3 px-2 text-right border-l border-slate-700" title="上班日 × ${CALL_QUOTA} 分（請假日不計）">當週通時目標</th><th class="py-3 px-2 text-right" title="當週通時目標 − 週總通時">當週欠通時數</th><th class="py-3 px-2 text-right">週通時得分</th><th class="py-3 px-2 border-l border-slate-700">本週業績</th></tr>`;
       body.innerHTML = data.map(g => g.members.map((m, i) => `<tr class="hover:bg-slate-800/40">
           ${i === 0 ? `<td rowspan="${g.members.length + 1}" class="py-2 px-3 font-bold text-slate-200 align-top border-r border-slate-800" style="width:100px;max-width:100px;white-space:normal" title="${escapeHtml(g.team.name)}">${dot(g.team)}${escapeHtml(g.team.name.replace(/\s*\(.*\)\s*$/, ''))}</td>` : ''}
           <td class="py-2 px-2 ${m.recorded ? 'text-amber-200' : 'text-slate-500'}" style="min-width:80px">${escapeHtml(m.member.name)}${swapTagHtml(g.team.id, m.member, wk.dates[0], wk.dates[wk.dates.length - 1])}</td>
-          ${m.perDay.map(r => {
+          ${m.perDay.map((r, di) => {
             if (!r) return `<td class="py-2 px-2 text-right text-[10px] text-slate-600" title="這天不在本隊">不在隊</td>`;
+            if (isCompanyOffDay(wk.dates[di]) && (r.callMinutes === null || r.leave)) return `<td class="py-2 px-2 text-right text-[11px] text-emerald-300">🎉 放假</td>`;
             const rec = r && r.callMinutes !== null;
             if (r && r.leave) return `<td class="py-2 px-2 text-right text-[11px] text-emerald-300">🌴 假</td>`;
             return `<td class="py-2 px-2 text-right font-mono ${rec ? 'text-violet-200' : 'text-slate-600'}" title="${rec ? `實際 ${r.callMinutes}＋加計 ${r.callBonus}` : '未登記'}">${r && (r.metrics?.deal || 0) > 0 ? '<span title="當日成交">👑</span>' : ''}${rec ? fmtMin(r.callEffective) : '—'}${rec && r.callBonus ? `<div class="text-[9px] text-slate-500">${r.callMinutes}+${r.callBonus}</div>` : ''}</td>`;
@@ -5058,7 +5141,7 @@ function doPost(e) {
         const wd = '週' + WEEKDAY_ZH[new Date(d + 'T12:00:00').getDay()];
         data.forEach(g => {
           const cs = g.days[di].callSummary;
-          const teamRes = cs.rest ? '週日週一不計' : !cs.anyRecorded ? '未登記' : cs.met ? '達標（個人不扣分）' : '未達標';
+          const teamRes = cs.rest ? `${restLabel(d)}不計` : !cs.anyRecorded ? '未登記' : cs.met ? '達標（個人不扣分）' : '未達標';
           g.members.forEach(m => {
             const r = m.perDay[di];
             if (!r) return; // 這天不在本隊
@@ -5354,6 +5437,63 @@ function doPost(e) {
       showToast(marqueeText ? '📣 跑馬燈公告已發布！' : '跑馬燈已關閉', 'success');
     }
 
+    // ===== 倍率活動（管理員）=====
+    function openBoostModal() {
+      const today = localDateStr();
+      document.getElementById('boostFrom').value = today;
+      document.getElementById('boostTo').value = today;
+      document.getElementById('boostMult').value = '1.5';
+      document.getElementById('boostNote').value = '';
+      document.getElementById('boostScope').value = 'demoDeal';
+      document.getElementById('boostTeams').innerHTML =
+        `<label class="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-800 border border-amber-500/40"><input type="checkbox" id="boostAll" checked onchange="document.querySelectorAll('.boost-team').forEach(x => { x.checked = false; x.disabled = this.checked; })"> <b class="text-amber-200">全部戰隊</b></label>` +
+        teams.map(t => `<label class="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-800 border border-slate-700"><input type="checkbox" class="boost-team" value="${t.id}" disabled> ${escapeHtml(t.name)}</label>`).join('');
+      renderBoostList();
+      document.getElementById('boostModal').classList.remove('hidden');
+    }
+    function closeBoostModal() { document.getElementById('boostModal').classList.add('hidden'); }
+    function renderBoostList() {
+      const box = document.getElementById('boostList');
+      if (!box) return;
+      const today = localDateStr();
+      const list = [...(boostEvents || [])].sort((a, b) => b.from.localeCompare(a.from));
+      box.innerHTML = list.length ? list.map(e => {
+        const st = e.to < today ? ['已結束', 'text-slate-500'] : e.from > today ? ['即將開始', 'text-sky-300'] : ['進行中', 'text-emerald-300'];
+        const tn = !e.teams || !e.teams.length ? '全部戰隊' : e.teams.map(id => (teams.find(t => t.id === id) || { name: '（已移除）' }).name).join('、');
+        return `<div class="flex items-start gap-3 bg-slate-900/60 border border-slate-700 rounded-xl p-3">
+          <div class="text-2xl font-black font-mono text-amber-300">×${e.mult}</div>
+          <div class="flex-1 min-w-0">
+            <div class="font-bold text-white">${escapeHtml(e.note || '倍率活動')} <span class="${st[1]} text-[11px] font-bold ml-1">${st[0]}</span></div>
+            <div class="text-slate-300 mt-0.5">${e.from === e.to ? e.from : `${e.from} ～ ${e.to}`}・${escapeHtml(BOOST_SCOPE_LABEL[e.scope] || e.scope)}</div>
+            <div class="text-slate-400 mt-0.5">${escapeHtml(tn)}</div>
+          </div>
+          <button onclick="deleteBoostEvent('${e.id}')" class="px-2 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold">刪除</button>
+        </div>`;
+      }).join('') : '<div class="text-slate-500 text-center py-4">目前沒有倍率活動</div>';
+    }
+    function addBoostEvent() {
+      let from = document.getElementById('boostFrom').value, to = document.getElementById('boostTo').value || from;
+      const mult = Math.round(Number(document.getElementById('boostMult').value) * 100) / 100;
+      if (!from) { showToast('請選擇開始日期', 'error'); return; }
+      if (to < from) [from, to] = [to, from];
+      if (!(mult > 0) || mult > 10) { showToast('倍率請填 0.1～10 之間', 'error'); return; }
+      const all = document.getElementById('boostAll').checked;
+      const sel = [...document.querySelectorAll('.boost-team:checked')].map(x => x.value);
+      if (!all && !sel.length) { showToast('請至少選一個戰隊，或勾選「全部戰隊」', 'error'); return; }
+      boostEvents = [...(boostEvents || []), { id: newRecId('boost'), from, to, mult, teams: all ? [] : sel,
+        scope: document.getElementById('boostScope').value, note: document.getElementById('boostNote').value.trim() || '倍率活動' }];
+      renderBoostList(); renderAll(); triggerCloudSave();
+      showToast(`⚡ 已新增 ×${mult} 活動（${from === to ? from : from + '～' + to}）`, 'success');
+    }
+    async function deleteBoostEvent(id) {
+      const e = (boostEvents || []).find(x => x.id === id);
+      if (!e) return;
+      if (!await uiConfirm('刪除倍率活動', `確定刪除「${e.note || '倍率活動'}」（${e.from}～${e.to} ×${e.mult}）？\n相關日期的分數會恢復原本計算。`, { danger: true, okText: '刪除' })) return;
+      boostEvents = boostEvents.filter(x => x.id !== id);
+      renderBoostList(); renderAll(); triggerCloudSave();
+      showToast('已刪除倍率活動', 'success');
+    }
+
     // ==========================================
     // 14. 管理員密碼鎖 (只有管理員能改資料，其他人只能看)
     // ==========================================
@@ -5422,7 +5562,7 @@ function doPost(e) {
 
     // 需要密碼才能使用的功能（雙重保險：按鈕已對訪客隱藏）
     ['openScoreModal', 'deleteLogEntry', 'openGachaModal', 'openCardManagementModal', 'openConfigModal', 'openGoogleSheetModal',
-     'openDeployModal', 'openPenaltyModal', 'deletePenaltyEntry', 'openMarqueeModal', 'saveMarquee', 'quickPenalty',
+     'openDeployModal', 'openPenaltyModal', 'deletePenaltyEntry', 'openMarqueeModal', 'saveMarquee', 'openBoostModal', 'addBoostEvent', 'deleteBoostEvent', 'quickPenalty',
      'openTeamAccessModal', 'resetTeamCode', 'openWeatherModal', 'saveWeather', 'openMonthlyModal', 'saveMonthly',
      'startNewSeason', 'restoreFromBackup', 'restoreFromSnapshot', 'setCustomTeamCode', 'restoreTeam', 'openCoinGrantModal', 'openShopConfigModal', 'saveShopConfig']
       .forEach(name => {
@@ -6507,7 +6647,13 @@ function doPost(e) {
       return cardsInventory.filter(x => x.teamId === teamId && x.scheduledDate === date && x.instanceId !== exceptId && !x.consumedBy &&
         (x.status === 'scheduled' || x.status === 'used')).length;
     }
+    // 「使用當天」的張數上限（12/24：每隊今天最多使用 3 張，不論排在哪天生效）
+    const cardsUseDayLimit = day => String(day || '').slice(5) === '12-24' ? 3 : Infinity;
     function checkDayCardLimit(teamId, date, exceptId) {
+      const today = localDateStr(), useLim = cardsUseDayLimit(today);
+      const usedToday = cardsInventory.filter(x => x.teamId === teamId && x.instanceId !== exceptId && !x.consumedBy && x.usedAt &&
+        (x.status === 'scheduled' || x.status === 'used') && localDateStr(new Date(x.usedAt)) === today).length;
+      if (usedToday >= useLim) { showToast(`今天（${today.slice(5).replace('-', '/')}）每隊最多只能使用 ${useLim} 張卡，已經用滿了`, 'error'); return false; }
       const lim = cardsPerDayLimit(date);
       if (cardsScheduledOn(teamId, date, exceptId) >= lim) { showToast(`${date.slice(5).replace('-', '/')} 每隊最多只能使用 ${lim} 張卡，已經滿了`, 'error'); return false; }
       return true;
@@ -6537,6 +6683,7 @@ function doPost(e) {
       c.scheduledDate = date;
       c.targetTeamId = targetTeamId;
       c.updatedAt = new Date().toISOString();
+      c.usedAt = c.updatedAt; // 使用時間：決定同一天的生效順序
       renderCabin();
       const ok = await triggerCloudSave();
       renderCabin();
@@ -6684,6 +6831,7 @@ function doPost(e) {
       const ok = await uiConfirm('🔄 換水手卡', `確定使用嗎？\n\n${tmr} 當天，你們的「${nameOfKey(mine)}」會與隨機抽出的另一艘船上的交換隊員（${SWAP_POOL.filter(g => g !== mine).map(nameOfKey).join('、')} 其中一位）互換，兩人都帶著個人戰功分跳槽。\n被抽中的船手上若有免死金牌，會自動擋下（這張卡和對方一張金牌都會用掉）。\n\n使用後無法取消。`, { okText: '使用' });
       if (!ok) return;
       c.swapUsedAt = new Date().toISOString();
+      c.usedAt = c.swapUsedAt;
       c.swapMode = 'pool';
       c.status = 'scheduled';
       c.scheduledDate = tmr;
@@ -6708,6 +6856,7 @@ function doPost(e) {
       if (!ok) return;
       const d = gamblerDice(c);
       c.diceRolledAt = new Date().toISOString();
+      c.usedAt = c.diceRolledAt;
       c.status = 'scheduled';
       c.scheduledDate = tmr;
       c.updatedAt = c.diceRolledAt;
