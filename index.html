@@ -1282,6 +1282,7 @@
           <label class="block"><span class="text-slate-300">乘在哪些分數上</span>
             <select id="boostScope" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white">
               <option value="demoDeal">DEMO＋成交分數</option>
+              <option value="attendDemoDeal">出席（線上＋實體）＋DEMO＋成交分數</option>
               <option value="metrics">全部指標分（邀約、出席、DEMO、成交）</option>
               <option value="final">當日總結算（含通時、扣分）</option>
             </select>
@@ -2000,7 +2001,7 @@
     }
 
     function getStateSnapshot() {
-      return { teams, scoreLogs, cardsInventory, penaltyLogs, marqueeText, goalPoints, autoDrawSince, weatherSince, weatherOverrides, weatherNotice, monthlyBoard, holidays, seasonStamp, archivedTeams, drawPerPerson, shopConfig, coinLedger, coinEpoch, deletedIds, boostEvents, appVer: APP_DATA_VER, updatedAt: new Date().toISOString() };
+      return { teams, scoreLogs, cardsInventory, penaltyLogs, marqueeText, goalPoints, autoDrawSince, weatherSince, weatherOverrides, weatherNotice, monthlyBoard, holidays, seasonStamp, archivedTeams, drawPerPerson, shopConfig, coinLedger, coinEpoch, deletedIds, boostEvents, boostSeeded, appVer: APP_DATA_VER, updatedAt: new Date().toISOString() };
     }
 
     function adoptState(data) {
@@ -2025,6 +2026,8 @@
       if (data.coinLedger) coinLedger = parseMaybe(data.coinLedger) || [];
       if (typeof data.coinEpoch === 'string') coinEpoch = data.coinEpoch;
       if (Array.isArray(parseMaybe(data.boostEvents))) boostEvents = parseMaybe(data.boostEvents);
+      if (Array.isArray(parseMaybe(data.boostSeeded))) boostSeeded = parseMaybe(data.boostSeeded);
+      seedBoostEvents();
       if (data.deletedIds && typeof data.deletedIds === 'object') deletedIds = { ...parseMaybe(data.deletedIds) };
       normalizeState();
     }
@@ -2245,6 +2248,7 @@
       } catch (e) {}
 
       loadFromLocalStorage();
+      seedBoostEvents();
       try { knownRemoteAt = localStorage.getItem(LOCAL_STORAGE_KEY + '_remoteAt') || ''; } catch (e) {}
 
       const options = { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' };
@@ -2484,7 +2488,17 @@
     // 倍率活動（管理員設定）：{ id, from, to, mult, teams: [] 代表全部, scope: 'demoDeal' | 'metrics' | 'final', note }
     const DEFAULT_BOOST_EVENTS = [{ id: 'xmas-1225', from: '2026-12-25', to: '2026-12-25', mult: 1.5, teams: [], scope: 'demoDeal', note: '聖誕衝刺' }];
     let boostEvents = DEFAULT_BOOST_EVENTS.map(e => ({ ...e }));
-    const BOOST_SCOPE_LABEL = { demoDeal: 'DEMO＋成交分數', metrics: '全部指標分（邀約、出席、DEMO、成交）', final: '當日總結算（含通時、扣分）' };
+    // 程式內建、只自動加入一次的活動（之後管理員刪掉就不會再出現）
+    const SEED_BOOST_EVENTS = [{ id: 'final-sprint-1231', from: '2026-12-31', to: '2026-12-31', mult: 1.8, teams: [], scope: 'attendDemoDeal', note: '最後衝刺日' }];
+    let boostSeeded = [];
+    function seedBoostEvents() {
+      SEED_BOOST_EVENTS.forEach(e => {
+        if (boostSeeded.includes(e.id)) return;
+        if (!(boostEvents || []).some(x => x.id === e.id)) boostEvents = [...(boostEvents || []), { ...e }];
+        boostSeeded = [...boostSeeded, e.id];
+      });
+    }
+    const BOOST_SCOPE_LABEL = { demoDeal: 'DEMO＋成交分數', attendDemoDeal: '出席＋DEMO＋成交分數', metrics: '全部指標分（邀約、出席、DEMO、成交）', final: '當日總結算（含通時、扣分）' };
     function boostEventsFor(teamId, date) {
       return (boostEvents || []).filter(e => e && date >= e.from && date <= (e.to || e.from) && Number(e.mult) > 0 &&
         (!e.teams || !e.teams.length || e.teams.includes(teamId)));
@@ -2841,8 +2855,11 @@
       const tailCards = date >= TAILWIND_AUTO_SINCE ? cardsInventory.filter(c => c.cardId === 'C1' && c.teamId === team.id && c.scheduledDate === date && (c.status === 'scheduled' || c.status === 'used')).length : 0;
       const tailMult = Math.pow(2, tailCards);
       const evs = boostEventsFor(team.id, date);
-      const evMult = sc => evs.filter(e => e.scope === sc).reduce((m, e) => m * Number(e.mult), 1);
-      const boostMult = evMult('demoDeal'), metricsMult = evMult('metrics'), finalMult = evMult('final');
+      // 每個倍率活動涵蓋的分數項目：demoDeal＝DEMO＋成交；attendDemoDeal＝出席＋DEMO＋成交；metrics＝全部指標；final＝當日總結算
+      const COVER = { demoDeal: ['dd'], attendDemoDeal: ['dd', 'att'], metrics: ['dd', 'att', 'inv'] };
+      const multFor = part => evs.filter(e => (COVER[e.scope] || []).includes(part)).reduce((m, e) => m * Number(e.mult), 1);
+      const mDD = multFor('dd'), mAtt = multFor('att'), mInv = multFor('inv');
+      const finalMult = evs.filter(e => e.scope === 'final').reduce((m, e) => m * Number(e.mult), 1);
       const members = membersOnDate(team, date, dayLogs).map(m => {
         const metrics = {};
         METRIC_KEYS.forEach(k => metrics[k] = dayLogs.reduce((s, l) => s + (Number(l.members?.[m.id]?.[k]) || 0), 0));
@@ -2855,8 +2872,9 @@
         const weatherBonus = (eff.demoBonus || 0) * metrics.demo;
         const tailBonus = metrics.demo * 2 * (tailMult - 1); // 順風滿帆：Demo 分數翻倍（多張相乘）
         const ddPts = metrics.demo * 2 * tailMult + metrics.deal * 5; // Demo（含順風滿帆）＋成交
-        const allPts = calculateMemberPoints(metrics) + tailBonus;
-        const boostBonus = Math.round((ddPts * (boostMult - 1) + (allPts + ddPts * (boostMult - 1)) * (metricsMult - 1)) * 100) / 100; // 倍率活動
+        const attPts = calculateMemberPoints({ attendOnline: metrics.attendOnline, attendOffline: metrics.attendOffline });
+        const invPts = calculateMemberPoints({ invite: metrics.invite });
+        const boostBonus = Math.round((ddPts * (mDD - 1) + attPts * (mAtt - 1) + invPts * (mInv - 1)) * 100) / 100; // 倍率活動
         const rec = memberRecord(m.gkey || gkeyOf(team.id, m.id));
         const newbie = !!(rec && rec.callPenaltyFrom && date < rec.callPenaltyFrom);
         const callEffective = callMinutes === null ? null : callMinutes + callBonusOf(metrics);
@@ -2911,7 +2929,7 @@
       const sled = sledOn(team.id, date);
       const tailDemos = members.reduce((s, r) => s + (r.metrics.demo || 0), 0);
       const boostSum = Math.round(members.reduce((s, r) => s + r.boostBonus, 0) * 10) / 10;
-      const boostNote = evs.map(e => `⚡ ${e.note || '倍率活動'}：${e.scope === 'demoDeal' ? 'DEMO／成交' : e.scope === 'metrics' ? '指標分' : '當日結算'} ×${e.mult}`).join('　') + (boostSum && evs.length ? `（+${boostSum}）` : '');
+      const boostNote = evs.map(e => `⚡ ${e.note || '倍率活動'}：${({ demoDeal: 'DEMO／成交', attendDemoDeal: '出席／DEMO／成交', metrics: '指標分', final: '當日結算' })[e.scope] || ''} ×${e.mult}`).join('　') + (boostSum && evs.length ? `（+${boostSum}）` : '');
       const tailNote = tailCards ? `⛵ 順風滿帆${tailCards > 1 ? ' ×' + tailCards + ' 張' : ''}：Demo 每場 ${2 * tailMult} 點（+${tailDemos * 2 * (tailMult - 1)}）` : '';
       const final = Math.round((boosted + callTotal - penalty) * gamble.mult * sled.mult * finalMult * 10) / 10;
       return { team, date, members, base, combo, boosted, callTotal, penalty, final, hasEntry: dayLogs.length > 0, logs: dayLogs,
@@ -6666,13 +6684,13 @@ function doPost(e) {
     }
 
     // 同一隊同一天最多可生效幾張卡（12/25 聖誕節：3 張，效果疊加；其他日子不限）
-    const cardsPerDayLimit = date => String(date || '').slice(5) === '12-25' ? 3 : Infinity;
+    const cardsPerDayLimit = date => ['12-25', '12-31'].includes(String(date || '').slice(5)) ? 3 : Infinity; // 12/25、12/31：每隊最多 3 張同時生效
     function cardsScheduledOn(teamId, date, exceptId) {
       return cardsInventory.filter(x => x.teamId === teamId && x.scheduledDate === date && x.instanceId !== exceptId && !x.consumedBy &&
         (x.status === 'scheduled' || x.status === 'used')).length;
     }
     // 「使用當天」的張數上限（12/24：每隊今天最多使用 3 張，不論排在哪天生效）
-    const cardsUseDayLimit = day => String(day || '').slice(5) === '12-24' ? 3 : Infinity;
+    const cardsUseDayLimit = day => ['12-24', '12-30'].includes(String(day || '').slice(5)) ? 3 : Infinity; // 12/24、12/30：當天最多使用 3 張
     function checkDayCardLimit(teamId, date, exceptId) {
       const today = localDateStr(), useLim = cardsUseDayLimit(today);
       const usedToday = cardsInventory.filter(x => x.teamId === teamId && x.instanceId !== exceptId && !x.consumedBy && x.usedAt &&
