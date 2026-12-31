@@ -2489,7 +2489,10 @@
     const DEFAULT_BOOST_EVENTS = [{ id: 'xmas-1225', from: '2026-12-25', to: '2026-12-25', mult: 1.5, teams: [], scope: 'demoDeal', note: '聖誕衝刺' }];
     let boostEvents = DEFAULT_BOOST_EVENTS.map(e => ({ ...e }));
     // 程式內建、只自動加入一次的活動（之後管理員刪掉就不會再出現）
-    const SEED_BOOST_EVENTS = [{ id: 'final-sprint-1231', from: '2026-12-31', to: '2026-12-31', mult: 1.8, teams: [], scope: 'attendDemoDeal', note: '最後衝刺日' }];
+    const SEED_BOOST_EVENTS = [{ id: 'final-sprint-1231', from: '2026-12-31', to: '2026-12-31', mult: 1.8, teams: [], scope: 'attendDemoDeal', note: '最後衝刺日' },
+      // Justin 請假補償（黃金梅利號）：整天 ×1.25、半天 ×1.1，只乘指標分
+      ...['2026-12-17', '2026-12-18', '2026-12-22', '2026-12-23', '2026-12-25'].map(d => ({ id: 'justin-leave-' + d, from: d, to: d, mult: 1.25, teams: ['T3'], scope: 'metrics', note: 'Justin 請假補償' })),
+      { id: 'justin-leave-2026-12-29', from: '2026-12-29', to: '2026-12-29', mult: 1.1, teams: ['T3'], scope: 'metrics', note: 'Justin 半天請假補償' }];
     let boostSeeded = [];
     function seedBoostEvents() {
       SEED_BOOST_EVENTS.forEach(e => {
