@@ -310,6 +310,12 @@
   <!-- TOP NAVIGATION HEADER -->
   <header class="sticky top-0 z-40 bg-ocean-900/90 backdrop-blur-md border-b border-amber-600/30 shadow-xl">
     <!-- 跑馬燈公告 -->
+    <div id="seasonBar" class="hidden" style="background:linear-gradient(90deg,#7f1d1d,#b45309,#7f1d1d);border-bottom:2px solid #fbbf24;color:#fff">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-3 px-3 sm:px-6 py-2 text-center">
+        <span id="seasonBarText" class="font-black" style="font-size:18px;letter-spacing:.02em"></span>
+        <button type="button" id="seasonBarBtn" onclick="playFinalCeremony(true)" class="hidden px-3 py-1 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black">🎬 重播頒獎</button>
+      </div>
+    </div>
     <div id="marqueeBar" class="hidden mq-bar">
       <div class="max-w-7xl mx-auto flex items-center gap-3 px-3 sm:px-6 py-2.5">
         <span class="mq-badge"><span class="mq-dot"></span>📢 最新公告</span>
@@ -2267,6 +2273,7 @@
 
       await handleUrlLogin();
       scheduleChampionFilm();
+      tickSeasonBar(); setInterval(tickSeasonBar, 1000);
       // 商店每分鐘更新（聖誕倒數、跨日自動換貨／關店）
       let shopDay = localDateStr();
       setInterval(() => { const d = localDateStr(); if (d !== shopDay || isXmasSale(d)) { shopDay = d; renderShop(); } }, 60000);
@@ -2981,8 +2988,10 @@
           if (tr.from === teamId) { totalScore -= tr.points; transferNet -= tr.points; }
         });
       }
+      const shieldBonus = heldShieldBonus(teamId);
+      totalScore += shieldBonus;
       return {
-        totalScore: Math.round(totalScore * 10) / 10,
+        totalScore: Math.round(totalScore * 10) / 10, shieldBonus,
         penaltyPoints, totalCombos, callPoints, memberScores, transferNet: Math.round(transferNet * 10) / 10,
         logsCount: scoreLogs.filter(l => l.teamId === teamId).length
       };
@@ -6080,6 +6089,7 @@ function doPost(e) {
     }
 
     async function buyShopCard(cardId) {
+      if (seasonLockedForTeam()) return;
       const t = currentTeam();
       if (!t) { openTeamLoginModal(); return; }
       const today = localDateStr();
@@ -6104,6 +6114,7 @@ function doPost(e) {
     const XMAS_BOX_PRICE = 4;
     const xmasBoxBought = (teamId, date) => activeLedger().some(e => e.teamId === teamId && e.date === date && e.box);
     async function buyMysteryBox() {
+      if (seasonLockedForTeam()) return;
       const t = currentTeam();
       if (!t) { openTeamLoginModal(); return; }
       const today = localDateStr();
@@ -6128,6 +6139,7 @@ function doPost(e) {
     }
 
     async function sellCardToShop(instanceId) {
+      if (seasonLockedForTeam()) return;
       const t = currentTeam();
       const card = cardsInventory.find(x => x.instanceId === instanceId);
       if (!t || !card || card.teamId !== t.id) return;
@@ -6498,6 +6510,7 @@ function doPost(e) {
     }
 
     async function teamDrawOne() {
+      if (seasonLockedForTeam()) return;
       const t = currentTeam();
       if (!t || teamDrawBusy) return;
       if (document.getElementById('teamDrawCard').classList.contains('rotate-y-180')) return;
@@ -6705,6 +6718,7 @@ function doPost(e) {
     }
 
     async function scheduleCardByTeam(instanceId) {
+      if (seasonLockedForTeam()) return;
       const t = currentTeam();
       const c = cardsInventory.find(x => x.instanceId === instanceId);
       if (!t || !c || c.teamId !== t.id) return;
@@ -6742,6 +6756,67 @@ function doPost(e) {
       return `<svg viewBox="0 0 100 100" width="100%" height="100%"><rect x="4" y="4" width="92" height="92" rx="18" fill="#fff" stroke="${color}" stroke-width="5"/>${PIPS[n].map(p => `<circle cx="${pos[p][0]}" cy="${pos[p][1]}" r="9" fill="${n === 1 ? '#e11d48' : '#0f172a'}"/>`).join('')}</svg>`;
     }
 
+    // ===== 賽季最終結算：12/31 19:00 =====
+    const SEASON_END_AT = new Date('2026-12-31T19:00:00+08:00');
+    const SEASON_LAST_DAY = '2026-12-31';
+    const seasonEnded = () => Date.now() >= SEASON_END_AT.getTime();
+    // 結算時仍持有、未使用的免死金牌：每張 +3 點
+    const heldShieldBonus = teamId => seasonEnded() ? cardsInventory.filter(c => c.teamId === teamId && c.cardId === 'C5' && c.status === 'held').length * 3 : 0;
+    function seasonLockedForTeam() {
+      if (!seasonEnded() || isAdmin()) return false;
+      showToast('🏁 賽季已於 12/31 19:00 結算，不能再使用、兌換或抽卡', 'error');
+      return true;
+    }
+    function finalStandings() {
+      return standingsAsOf(SEASON_LAST_DAY).sort((a, b) => b.total - a.total);
+    }
+    const FINAL_SHOWN_KEY = 'PQ_FINAL_SHOWN_2026';
+    let seasonWasEnded = null;
+    function tickSeasonBar() {
+      const bar = document.getElementById('seasonBar'), txt = document.getElementById('seasonBarText'), btn = document.getElementById('seasonBarBtn');
+      if (!bar || !txt) return;
+      const ms = SEASON_END_AT.getTime() - Date.now();
+      const showFrom = SEASON_END_AT.getTime() - 3 * 864e5; // 結算前 3 天開始顯示倒數
+      if (ms > 0) {
+        if (Date.now() < showFrom) { bar.classList.add('hidden'); return; }
+        const sec = Math.floor(ms / 1000), h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), ss = sec % 60;
+        const pad = n => String(n).padStart(2, '0');
+        txt.innerHTML = `⏳ 開封奪寶戰最終結算倒數　<span style="font-family:ui-monospace,monospace;font-size:24px;color:#fde68a">${h >= 24 ? Math.floor(h / 24) + ' 天 ' : ''}${pad(h % 24)}:${pad(m)}:${pad(ss)}</span>　<span style="font-size:13px;opacity:.85">12/31 19:00 準時結算</span>`;
+        btn.classList.add('hidden');
+        bar.classList.remove('hidden');
+      } else {
+        const st = finalStandings();
+        const top = st.length ? st.filter(x => x.total === st[0].total).map(x => x.team.name.replace(/\s*\(.*\)\s*$/, '')).join('、') : '';
+        txt.innerHTML = `🏁 開封奪寶戰已於 12/31 19:00 結算${top ? `　🏆 總冠軍：<span style="color:#fde68a">${escapeHtml(top)}</span>` : ''}`;
+        btn.classList.remove('hidden');
+        bar.classList.remove('hidden');
+      }
+      const ended = seasonEnded();
+      if (seasonWasEnded === false && ended) { renderAll(); playFinalCeremony(false); }      // 倒數歸零的那一刻
+      else if (seasonWasEnded === null && ended) {                                           // 結算後第一次打開網頁
+        let shown = ''; try { shown = localStorage.getItem(FINAL_SHOWN_KEY) || ''; } catch (e) {}
+        if (!shown) setTimeout(() => playFinalCeremony(false), 1500);
+      }
+      seasonWasEnded = ended;
+    }
+    function playFinalCeremony(manual) {
+      try { localStorage.setItem(FINAL_SHOWN_KEY, '1'); } catch (e) {}
+      playChampionFilm(true, true);
+      setTimeout(showFinalRanking, 10300);
+    }
+    function showFinalRanking() {
+      const st = finalStandings();
+      if (!st.length) return;
+      const medal = ['🥇', '🥈', '🥉'];
+      let rank = 0, prev = null;
+      const lines = st.map((x, i) => {
+        if (x.total !== prev) { rank = i + 1; prev = x.total; }
+        const sb = heldShieldBonus(x.team.id);
+        return `${medal[rank - 1] || `第 ${rank} 名`}　${x.team.name}　${x.total} 點${sb ? `（含未使用免死金牌 +${sb}）` : ''}`;
+      });
+      uiDialog({ title: '🏁 開封奪寶戰・最終排名', message: lines.join('\n') + '\n\n感謝所有船長與水手這個月的努力！⚓', okText: '太棒了' });
+    }
+
     // ===== 每日冠軍短片（10 秒）=====
     function yesterdayStr() { const t = new Date(); t.setDate(t.getDate() - 1); return localDateStr(t); }
     function standingsAsOf(asOf) {
@@ -6750,11 +6825,12 @@ function doPost(e) {
         let total = 0;
         teamActiveDates(t.id).filter(d => d <= asOf).forEach(d => { total += computeTeamDay(t, d).final; });
         tr.forEach(x => { if (x.date <= asOf) { if (x.to === t.id) total += x.points; if (x.from === t.id) total -= x.points; } });
+        if (asOf >= SEASON_LAST_DAY) total += heldShieldBonus(t.id);
         return { team: t, total: Math.round(total * 10) / 10 };
       }).sort((a, b) => b.total - a.total);
     }
-    function championInfo() {
-      const asOf = yesterdayStr();
+    function championInfo(final) {
+      const asOf = final ? SEASON_LAST_DAY : yesterdayStr();
       const st = standingsAsOf(asOf);
       if (!st.length || st[0].total <= 0) return null;
       const champs = st.filter(x => x.total === st[0].total);
@@ -6770,6 +6846,7 @@ function doPost(e) {
     function scheduleChampionFilm() {
       let tries = 0;
       const attempt = () => {
+        if (seasonEnded()) return; // 結算後改播頒獎典禮
         const info = championInfo();
         if (!info) return;
         let seen = '';
@@ -6788,10 +6865,10 @@ function doPost(e) {
       const ov = document.getElementById('champFilm');
       if (ov) { ov.style.opacity = '0'; setTimeout(() => ov.remove(), 400); }
     }
-    function playChampionFilm(manual) {
-      const info = championInfo();
+    function playChampionFilm(manual, final) {
+      const info = championInfo(final);
       if (!info) { if (manual) showToast('還沒有結算分數，暫時沒有冠軍', 'info'); return; }
-      try { localStorage.setItem(CHAMP_SEEN_KEY, info.asOf); } catch (e) {}
+      if (!final) try { localStorage.setItem(CHAMP_SEEN_KEY, info.asOf); } catch (e) {}
       closeChampionFilm();
       const t = info.lead.team;
       const color = t.color || '#f59e0b';
@@ -6825,8 +6902,8 @@ function doPost(e) {
         <div style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;${reduce ? '' : 'animation:pqFlash 1s ease-out 1.6s'}"></div>
         ${confetti}
         <div id="champStage" style="position:relative;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:6px">
-          <div class="s" style="animation-delay:.2s;font-size:13px;letter-spacing:.35em;color:#fcd34d;font-weight:800">${md} 每日結算</div>
-          <div class="s" style="animation-delay:.6s;font-size:clamp(18px,4.5vw,28px);font-weight:900;color:#e2e8f0">目前的冠軍是……</div>
+          <div class="s" style="animation-delay:.2s;font-size:13px;letter-spacing:.35em;color:#fcd34d;font-weight:800">${final ? '開封奪寶戰・最終結算' : md + ' 每日結算'}</div>
+          <div class="s" style="animation-delay:.6s;font-size:clamp(18px,4.5vw,28px);font-weight:900;color:#e2e8f0">${final ? '本季總冠軍是……' : '目前的冠軍是……'}</div>
           <div style="font-size:clamp(84px,22vw,150px);line-height:1;margin:10px 0 4px;opacity:0;${reduce ? 'opacity:1' : 'animation:pqDrop 1s cubic-bezier(.3,1.4,.5,1) 1.5s forwards'}">🏆</div>
           <div class="s" style="animation-delay:2.7s;display:flex;align-items:center;gap:12px;justify-content:center;flex-wrap:wrap">
             <span style="width:54px;height:54px;border-radius:16px;display:inline-flex;align-items:center;justify-content:center;font-size:26px;background:${color}33;border:2px solid ${color};color:${color}"><i class="fa-solid ${escapeHtml(t.icon || 'fa-ship')}"></i></span>
@@ -6841,7 +6918,7 @@ function doPost(e) {
             ${info.dayFinal !== null ? `<span style="padding:6px 14px;border-radius:999px;background:#ffffff14;border:1px solid #ffffff33;font-size:13px;font-weight:800">${md} 單日 ${info.dayFinal} 點</span>` : ''}
             ${info.mvp ? `<span style="padding:6px 14px;border-radius:999px;background:${color}33;border:1px solid ${color};font-size:13px;font-weight:800">⭐ 昨日 MVP ${escapeHtml(info.mvp.name)}（${Math.round(info.mvp.v * 10) / 10} 點）</span>` : ''}
           </div>
-          <div class="s" style="animation-delay:7.6s;margin-top:14px;font-size:clamp(16px,4vw,22px);font-weight:900;color:#fde68a">繼續保持，全速前進！⚓</div>
+          <div class="s" style="animation-delay:7.6s;margin-top:14px;font-size:clamp(16px,4vw,22px);font-weight:900;color:#fde68a">${final ? '恭喜奪得 ONE PIECE！🏴‍☠️👑' : '繼續保持，全速前進！⚓'}</div>
         </div>
         <button type="button" onclick="event.stopPropagation();closeChampionFilm()" style="position:absolute;top:14px;right:14px;padding:6px 12px;border-radius:999px;background:#0f172acc;border:1px solid #475569;color:#e2e8f0;font-size:12px;font-weight:700">略過 ✕</button>
         <div style="position:absolute;left:0;bottom:0;height:4px;background:linear-gradient(90deg,${color},#fbbf24);animation:pqBar 10s linear forwards"></div>`;
@@ -6865,6 +6942,7 @@ function doPost(e) {
 
     // 換水手：使用後隔天生效，自家池中隊員與隨機艦隊的池中隊員互換
     async function usePoolSwapCard(instanceId) {
+      if (seasonLockedForTeam()) return;
       const t = currentTeam();
       const c = cardsInventory.find(x => x.instanceId === instanceId);
       if (!t || !c || c.teamId !== t.id || c.cardId !== 'C4') return;
@@ -6891,6 +6969,7 @@ function doPost(e) {
 
     // 雙面賭徒：船艙擲骰（兩顆骰子），結果於隔天自動生效
     async function rollGamblerDice(instanceId) {
+      if (seasonLockedForTeam()) return;
       const t = currentTeam();
       const c = cardsInventory.find(x => x.instanceId === instanceId);
       if (!t || !c || c.teamId !== t.id || c.cardId !== 'C6') return;
